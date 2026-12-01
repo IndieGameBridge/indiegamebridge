@@ -1,16 +1,6 @@
-import hashlib
-import json
-from datetime import timedelta
-
-from django.core.cache import cache
 from django.db import models
 
-# The same search again this soon counts once: a reload, Back to the results, or
-# the first page again after paging on.
-REPEAT_WINDOW = timedelta(minutes=30)
-
-# One person's searches less than this far apart make one sitting.
-SITTING_GAP = timedelta(minutes=30)
+from apps.users.sittings import record_in_sitting
 
 
 class SearchSnapshot(models.Model):
@@ -21,10 +11,9 @@ class SearchSnapshot(models.Model):
     The search endpoint records the first page of each search, and only for users
     who allow feature-usage tracking. Deleted after 12 months.
 
-    No row names who searched. A person's searches less than SITTING_GAP apart
-    share a sitting, so a search narrowed or widened after a thin result still
-    reads as one person's. Only the cache knows whose a sitting is, and only until
-    SITTING_GAP after their last search; nothing links one sitting to the next.
+    No row names who searched. A person's searches close together share a sitting,
+    so a search narrowed or widened after a thin result still reads as one person's:
+    see apps.users.sittings.
     """
 
     sitting = models.PositiveBigIntegerField(
@@ -52,6 +41,9 @@ class SearchSnapshot(models.Model):
 
     class Meta:
         ordering = ("-created_at",)
+        # Beside the Games page's searches, which have a model of their own.
+        verbose_name = "streamer search"
+        verbose_name_plural = "streamer searches"
         indexes = [
             # A sitting's searches in order: the admin's numbering.
             models.Index(fields=["sitting", "created_at"], name="users_search_sitting_idx"),
@@ -66,19 +58,4 @@ class SearchSnapshot(models.Model):
 
         Returns the new row, or None for a repeat.
         """
-        search = hashlib.sha256(json.dumps(filters, sort_keys=True).encode()).hexdigest()
-        repeat_key = f"search-repeat:{user.pk}:{search}"
-        if cache.get(repeat_key):
-            return None
-
-        sitting_key = f"search-sitting:{user.pk}"
-        sitting = cache.get(sitting_key)
-        row = cls.objects.create(sitting=sitting or 0, filters=filters, matches=matches, staff=user.is_staff)
-        if sitting is None:
-            # A new sitting takes its first search's id, which no other sitting has.
-            sitting = row.sitting = row.pk
-            cls.objects.filter(pk=row.pk).update(sitting=sitting)
-
-        cache.set(repeat_key, True, int(REPEAT_WINDOW.total_seconds()))
-        cache.set(sitting_key, sitting, int(SITTING_GAP.total_seconds()))
-        return row
+        return record_in_sitting(cls, "search", user, repeat_of=filters, filters=filters, matches=matches)

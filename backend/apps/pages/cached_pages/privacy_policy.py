@@ -11,7 +11,7 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
             "description": f"How IndieGameBridge collects, uses, and protects your data.",
             "return_home": f"Return to Home Page",
             "contact_link_text": f"Contact page",
-            "last_updated": f"Last updated: November 27, 2026",
+            "last_updated": f"Last updated: December 1, 2026",
             "intro": f"This Privacy Policy explains what data IndieGameBridge collects, why we"
                 f" collect it, and the choices you have. IndieGameBridge helps indie game"
                 f" developers discover Twitch streamers by aggregating publicly available"
@@ -25,13 +25,16 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                         f" viewer counts, language, and timestamps. Account data: when you sign in"
                         f" with Twitch, we receive your Twitch user ID, username, and display name"
                         f" from Twitch. We do not request your email address from Twitch. Usage data:"
-                        f" unless you disable it in your"
-                        f" account settings, we record which features you use, such as the searches"
-                        f" you run, with their filters and how many streamers they found, and the"
-                        f" lists and searches you export, to help us improve the service. Searches are"
-                        f" stored without any link to your account; a short-lived note, gone within"
-                        f" 30 minutes of your last search, groups the searches you run close together"
-                        f" and skips repeats. Sign-in records:"
+                        f" unless you disable it in your account settings, we record which features"
+                        f" you use, to help us improve the service: the streamer searches you run,"
+                        f" with their filters and how many streamers they found; the searches you run"
+                        f" on the Games page, with their filters, any game name you type, how many"
+                        f" games they found and, for a name, the first three of them; your lookups of"
+                        f" a streamer on the Home page, each with whether we had that streamer, but"
+                        f" not what you typed or who it was; and the lists and searches you export."
+                        f" Searches and lookups are stored without any link to your account; a"
+                        f" short-lived note, gone within 30 minutes of your last one, groups the ones"
+                        f" you make close together and skips repeated searches. Sign-in records:"
                         f" under the same setting, each time you sign in we record the time and your"
                         f" IP address, and may look up an approximate location for that address"
                         f" (country, region, and city). Contact messages: when you write to us"
@@ -111,7 +114,8 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                         f" data is kept until you delete your account, after which your account,"
                         f" settings, and Twitch login link are removed. Usage and sign-in records"
                         f" are deleted after 12 months, or sooner if you delete your account, except"
-                        f" searches: they are not linked to your account, so they stay for the 12 months."
+                        f" searches and lookups: they are not linked to your account, so they stay for"
+                        f" the 12 months."
                         f" Contact messages are deleted after 12 months; ask through the contact"
                         f" page if you want yours deleted sooner.",
                 },

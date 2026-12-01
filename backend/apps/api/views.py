@@ -14,10 +14,23 @@ from apps.streams.profile import StreamerProfileStreams
 from apps.streams.search import PAGE_SIZE as SEARCH_PAGE_SIZE, StreamerSearch
 from apps.streams.streamer_lookup import profile_for_login, twitch_login_from
 from apps.users.authentication import OptionalJWTCookieAuthentication
-from apps.users.models import AccountSettings, SearchSnapshot
+from apps.users.models import AccountSettings, GameSearchSnapshot, SearchSnapshot, StreamerLookupSnapshot
 from core.utils.paging import page_of
 
 logger = logging.getLogger(__name__)
+
+
+def _record_usage(request, what: str, record) -> None:
+    """Feature-usage tracking: `record(user)` stores a usage record, for a signed-in user who
+    allows it, and never at the cost of the response. `what` names it in the log."""
+    user = request.user
+    if not user.is_authenticated:
+        return
+    try:
+        if AccountSettings.tracking_allowed(user):
+            record(user)
+    except Exception:
+        logger.exception("Failed to record %s for %s", what, user)
 
 
 class CachedPageContentView(APIView):
@@ -84,9 +97,11 @@ class StreamerSearchView(APIView):
         total = search.total()
         page, pages = page_of(request.GET.get("p"), total, SEARCH_PAGE_SIZE)
         results = search.results(offset=(page - 1) * SEARCH_PAGE_SIZE, limit=SEARCH_PAGE_SIZE)
-        # Paging on through a search isn't a new one.
+        # Paging on through a search isn't a new one. The match count is the one total() ran.
         if page == 1:
-            self._record(search)
+            _record_usage(
+                request, "a search", lambda user: SearchSnapshot.record(user, search.explicit_filters(), search.matches()),
+            )
         return Response({
             "filters": search.filters,
             # The game a game page's link narrowed the search to, for the results to name; None
@@ -99,32 +114,30 @@ class StreamerSearchView(APIView):
             "page_size": SEARCH_PAGE_SIZE,
         })
 
-    def _record(self, search):
-        """Feature-usage tracking, so only for signed-in users who allow it, and never at
-        the cost of the results. The match count is the one total() already ran."""
-        user = self.request.user
-        if not user.is_authenticated:
-            return
-        try:
-            if AccountSettings.tracking_allowed(user):
-                SearchSnapshot.record(user, search.explicit_filters(), search.matches())
-        except Exception:
-            logger.exception("Failed to record a search for %s", user)
-
 
 class StreamerLookupView(APIView):
     """Find a streamer's profile by their Twitch login or channel link, for the Home page's finder.
 
     Public, so a logged-out visitor learns whether there's a profile before signing in to see
     it. It answers with the login and display name only, never a streamer's numbers.
+
+    A signed-in user's lookup is recorded as a StreamerLookupSnapshot: whether it found someone,
+    but neither whom nor who asked.
     """
 
-    # It acts for nobody, so a stale access token can't get in its way.
-    authentication_classes = []
+    # The browser's call carries the user's cookies; one that doesn't validate reads as logged
+    # out, so a stale access token can't get in its way.
+    authentication_classes = [OptionalJWTCookieAuthentication]
 
     def get(self, request):
         login = twitch_login_from(request.GET.get("q", ""))
         profile = profile_for_login(login) if login else None
+        outcome = (
+            StreamerLookupSnapshot.Outcome.NOT_A_LOGIN if login is None
+            else StreamerLookupSnapshot.Outcome.FOUND if profile
+            else StreamerLookupSnapshot.Outcome.NOT_FOUND
+        )
+        _record_usage(request, "a streamer lookup", lambda user: StreamerLookupSnapshot.record(user, outcome))
         return Response({
             # False when the text holds no Twitch login at all, such as a YouTube link.
             "valid": login is not None,
@@ -137,15 +150,27 @@ class GameSearchView(APIView):
 
     Query params mirror the form field names; p is the page. Public, and cheap: a list's
     order is stored, so this walks down one list.
+
+    A signed-in user's search is recorded from its first page, as a GameSearchSnapshot that
+    doesn't name them.
     """
+
+    # The page forwards the user's cookies; one that doesn't validate reads as logged out.
+    authentication_classes = [OptionalJWTCookieAuthentication]
 
     def get(self, request):
         search = GameSearch.from_query_params(request.GET)
         total = search.total()
         page, pages = page_of(request.GET.get("p"), total, GAME_PAGE_SIZE)
+        results = search.results(offset=(page - 1) * GAME_PAGE_SIZE, limit=GAME_PAGE_SIZE)
+        # Paging on through a search isn't a new one.
+        if page == 1:
+            _record_usage(request, "a game search", lambda user: GameSearchSnapshot.record(
+                user, search.explicit_filters(), total, [row["name"] for row in results],
+            ))
         return Response({
             "filters": search.filters,
-            "results": search.results(offset=(page - 1) * GAME_PAGE_SIZE, limit=GAME_PAGE_SIZE),
+            "results": results,
             "total": total,
             "page": page,
             "pages": pages,

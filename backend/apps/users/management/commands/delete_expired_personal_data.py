@@ -1,9 +1,10 @@
 """Delete personal data kept past its retention period.
 
 Sign-in records, contact messages and export records each tie a person to
-something they did. Search records name no one, but come from the same usage
-tracking. The privacy policy promises all four go after 12 months. Meant for a
-daily cron: a run with nothing to delete is four small DELETEs.
+something they did. The records of streamer searches, Games searches and
+streamer lookups name no one, but come from the same usage tracking. The
+privacy policy promises all of them go after 12 months. Meant for a daily cron:
+a run with nothing to delete is six small DELETEs.
 """
 
 from datetime import timedelta
@@ -13,7 +14,7 @@ from django.utils import timezone
 from apps.contact.models import ContactMessage
 from apps.exports.models import Export
 from apps.jobs.recording import RecordedCommand
-from apps.users.models import LoginSnapshot, SearchSnapshot
+from apps.users.models import GameSearchSnapshot, LoginSnapshot, SearchSnapshot, StreamerLookupSnapshot
 
 # The period the privacy policy states; change the two together.
 RETENTION = timedelta(days=365)
@@ -23,12 +24,17 @@ EXPIRING = (
     (LoginSnapshot, "sign-in records", "sign_ins"),
     (ContactMessage, "contact messages", "contact_messages"),
     (Export, "export records", "exports"),
-    (SearchSnapshot, "search records", "searches"),
+    (SearchSnapshot, "streamer search records", "searches"),
+    (GameSearchSnapshot, "game search records", "game_searches"),
+    (StreamerLookupSnapshot, "streamer lookup records", "streamer_lookups"),
 )
 
 
 class Command(RecordedCommand):
-    help = "Delete sign-in records, contact messages, export records and search records older than 12 months."
+    help = (
+        "Delete sign-in records, contact messages, export records and the records of streamer searches,"
+        " Games searches and streamer lookups older than 12 months."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

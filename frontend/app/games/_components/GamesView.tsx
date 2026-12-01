@@ -1,5 +1,6 @@
 import { Fragment } from "react/jsx-runtime";
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 
 import {
     FaqContent,
@@ -102,7 +103,13 @@ function filtersQuery(content: GamesContent, searchParams: GamesSearchParams): s
 
 async function searchGames(apiQuery: string): Promise<GameSearchResponse> {
     const apiBase = process.env.API_BASE_URL ?? "http://localhost:8000";
-    const response = await serverFetch(`${apiBase}/games/?${apiQuery}`);
+    // The visitor's own cookies, so a signed-in user's search counts as theirs: recorded for
+    // them when they allow tracking, and rate-limited per user rather than per address.
+    const cookieHeader = (await cookies()).toString();
+    const response = await serverFetch(`${apiBase}/games/?${apiQuery}`, {
+        headers: { cookie: cookieHeader },
+        cache: "no-store",
+    });
 
     if (!response.ok) {
         throw new Error(`Failed to run game search (status ${response.status})`);

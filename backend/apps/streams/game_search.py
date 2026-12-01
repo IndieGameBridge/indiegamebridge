@@ -119,6 +119,28 @@ class GameSearch:
     def total(self) -> int:
         return self._queryset().count()
 
+    def explicit_filters(self) -> dict:
+        """Every filter's value, "any" for a dropdown left open and "" for no name typed: the
+        form to store a search in, so it reads the same after a default changes."""
+        return {
+            one_filter["name"]: self.filters.get(one_filter["name"], "" if one_filter["name"] == NAME_FILTER else "any")
+            for one_filter in self.get_filters_config()
+        }
+
+    def describe(self) -> list[dict]:
+        """The search's filters as label/value pairs, in the form's order: the language always,
+        the others where set, and the name as typed."""
+        described = []
+        for one_filter in self.get_filters_config():
+            value = self.filters.get(one_filter["name"])
+            if value is None:
+                continue
+            if one_filter["name"] != NAME_FILTER:
+                # _normalize keeps only the form's own values, so each has its label.
+                value = next(option["l"] for option in one_filter["values"] if option["v"] == value)
+            described.append({"label": one_filter["label"], "value": value})
+        return described
+
     @staticmethod
     def newest_hour() -> int | None:
         """The newest hour the stats hold, as whole hours since the Unix epoch; None until

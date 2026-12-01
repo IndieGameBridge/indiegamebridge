@@ -19,7 +19,7 @@ A possible next step is AI-curated streamer lists, built on the personal lists f
 - **Genre Trends** (public): Twitch's game genres compared by streams, streamers and hours streamed over the last four weeks, as a market reference for developers. An overview adds up every language, and each language has a page of its own, which says in a few sentences built from its numbers which genres it favours compared with the other languages, and where Indie stands.
 - **Games** (public): the games streamed most right now, narrowed by streamer size, genre and release year, or found by name. Each game opens a chart of the streams live in every hour of the last four weeks, a line per language, so a streamer can see which hours are quiet, and a game with a page of its own links to it. An overview adds up every language, and each language has a page of its own, which names its most streamed game and the top games that rank far lower in the other languages. A short guide follows the list.
 - **Game pages** (public): a game gets a page at `/game/<name>` once 10 different streamers played it within four weeks, and keeps it. It shows how many streamers played it in the last four weeks, in how many streams and hours; their sizes and languages against indie games (or every game, for the rest); the hours of the day it's streamed; its streamers week by week; and the games its streamers played far more often than streamers in general. Under that comes its history, month by month since May 2026: streamers, streams, hours played, hours watched and average viewers, for the page languages together and in a table per language. Sentences built from the numbers say what stands out, in both parts, each only where the game's own numbers show it. A page never moves, goes away or leaves search engines' reach: with fewer than 5 streamers it shows totals only, and with none it says when the game was last streamed. Signed-in users open the game's streamers in the search, a language at a time.
-- **Privacy controls:** a streamer can opt out, which erases what was collected about them and keeps them out of future polls and the archive files. Signed-in users can turn off usage tracking, exclude their own streams or delete their account. Searches are recorded without the user who ran them. Sign-in, search and export records, and contact messages, are deleted after 12 months.
+- **Privacy controls:** a streamer can opt out, which erases what was collected about them and keeps them out of future polls and the archive files. Signed-in users can turn off usage tracking, exclude their own streams or delete their account. Searches and streamer lookups are recorded without the user who ran them, and a lookup without the streamer looked up. Sign-in, search, lookup and export records, and contact messages, are deleted after 12 months.
 
 ## How it works
 
@@ -39,7 +39,7 @@ The system has two halves: scheduled management commands that **collect and shap
 | `rebuild_genre_stats` | daily | Recomputes the Genre Trends numbers in one pass, before the page is rebuilt. |
 | `refresh_distribution` | daily | Recomputes the home page's chart of streamers by peak viewers. |
 | `update_cached_pages` | hourly | Pre-renders the pages' payloads. Home and Streamers hold real streamers and games, so the hourly run keeps their numbers fresh and takes an opted-out streamer off them within the hour. |
-| `delete_expired_personal_data` | daily | Deletes the sign-in, search and export records and the contact messages older than 12 months. |
+| `delete_expired_personal_data` | daily | Deletes the sign-in, search, lookup and export records and the contact messages older than 12 months. |
 | `archive_streams` | daily | Keeps the stream archive: on the 1st, writes the month that just ended to a Parquet file and counts its game history from it; every day, deletes from Postgres the streams older than 5 weeks, by the ids in their month's file; on Mondays, rewrites the files that still hold streamers who opted out. `remove_opted_out_from_archive` runs that cleanup by hand. |
 
 ### Read models
@@ -111,7 +111,7 @@ backend/
   apps/streams/      streams, streamers and games, the search, Games, game page and Genre Trends read models, the archive
   apps/userlists/    personal lists
   apps/exports/      Excel, CSV and JSON exports
-  apps/users/        accounts, sign-in, opt-out and account settings
+  apps/users/        accounts, sign-in, opt-out, account settings and the usage records
   apps/pages/        pre-rendered page payloads
   apps/api/          the streamer and game searches, the streamer lookup, the Games chart, the game pages, the distribution and page endpoints
   apps/jobs/         run records and graphs for the scheduled jobs

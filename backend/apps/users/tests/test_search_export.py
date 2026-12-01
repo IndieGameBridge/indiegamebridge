@@ -1,4 +1,4 @@
-"""Tests for the admin's search snapshots: the list, and exporting the newest as a CSV file."""
+"""Tests for the admin's streamer searches: the list, and exporting the newest as a CSV file."""
 
 import csv
 import io
@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.streams.models import GameGenre
+from apps.streams.models import Game, GameGenre
 from apps.streams.search import StreamerSearch
 from apps.users.models import SearchSnapshot
 
@@ -17,7 +17,7 @@ User = get_user_model()
 HEADER = [
     "sitting", "searched_at_utc", "search_in_sitting", "minutes_since_previous_search", "matches",
     "language", "max_viewers", "avg_viewers_min", "avg_viewers_max", "streams_min", "streams_max",
-    "hours_min", "hours_max", "genres", "staff",
+    "hours_min", "hours_max", "genres", "evening", "game", "staff",
 ]
 
 
@@ -50,7 +50,7 @@ class SearchExportTests(TestCase):
         self.assertEqual(header, HEADER)
         self.assertEqual(newest, [
             "40", "2026-10-01 09:12", "2", "12", "7400",
-            "de", "any", "any", "any", "8", "any", "8", "any", "any", "no",
+            "de", "any", "any", "any", "8", "any", "8", "any", "any", "any", "any", "no",
         ])
         self.assertEqual(other[:4], ["41", "2026-10-01 09:05", "1", ""])
         self.assertEqual(first[:7], ["40", "2026-10-01 09:00", "1", "", "12", "en", "51-200"])
@@ -61,6 +61,24 @@ class SearchExportTests(TestCase):
         _, (_, row) = self._export()
 
         self.assertEqual(row[HEADER.index("genres")], "Strategy + Indie")
+
+    def test_names_the_game_a_game_pages_link_narrowed_to(self):
+        Game.objects.create(host_game_id=123, host_name="Hollow Knight", category=Game.Category.ISGAME)
+        self._search(1, datetime(2026, 10, 1, tzinfo=UTC), game="123")
+
+        _, (_, row) = self._export()
+
+        self.assertEqual(row[HEADER.index("game")], "Hollow Knight")
+
+    def test_lists_the_evening_parts_ticked(self):
+        self._search(1, datetime(2026, 10, 1, tzinfo=UTC), evening=["europe", "americas"])
+        # Every box ticked is no filter.
+        self._search(2, datetime(2026, 10, 1, 1, tzinfo=UTC), evening=["asia", "europe", "americas"])
+
+        _, (_, every_part, two_parts) = self._export()
+
+        self.assertEqual(two_parts[HEADER.index("evening")], "europe + americas")
+        self.assertEqual(every_part[HEADER.index("evening")], "any")
 
     def test_marks_staff_searches(self):
         self._search(1, datetime(2026, 10, 1, tzinfo=UTC), staff=True)
@@ -78,3 +96,8 @@ class SearchExportTests(TestCase):
             response, "Max Viewers: 51-200; Avg Viewers: 5–200; Streams: 8+; Game Genre #1: Strategy; Language: English",
         )
         self.assertContains(response, f'action="{reverse("admin:users_searchsnapshot_export")}"')
+
+    def test_the_file_is_named_for_streamer_searches(self):
+        response, _ = self._export()
+
+        self.assertIn('filename="indiegamebridge-streamer-searches-last-100-', response["Content-Disposition"])
