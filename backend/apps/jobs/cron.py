@@ -36,7 +36,7 @@ JOBS = (
         ("facts_read", "Games whose facts were read again"),
         ("facts_missing", "Games IGDB no longer has"),
     )),
-    # At 03:05, 11:05 and 19:05 UTC, right after the Twitch fetch it pairs with. Its calls and the
+    # A few minutes past 03:00, 11:00 and 19:00 UTC, right after the Twitch fetch it pairs with. Its calls and the
     # store's have a page of their own, Steam calls.
     Job("read_steam_players", timedelta(hours=8), (
         ("calls", "Steam calls"),
@@ -79,7 +79,8 @@ JOBS = (
     Job("update_cached_pages", timedelta(hours=1), (
         ("pages", "Pages rebuilt"),
     )),
-    Job("refresh_distribution", timedelta(days=1)),
+    # Right after rebuild_search_stats, whose table it reads.
+    Job("refresh_distribution", timedelta(hours=6)),
     Job("delete_expired_personal_data", timedelta(days=1), (
         ("sign_ins", "Sign-in records deleted"),
         ("contact_messages", "Contact messages deleted"),

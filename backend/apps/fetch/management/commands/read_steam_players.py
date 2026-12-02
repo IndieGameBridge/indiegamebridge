@@ -1,7 +1,7 @@
 """One Steam reading: how many people play each game with a page and a Steam app on Steam now,
 with its streams and viewers on Twitch at the same moment, a SteamReading row per game.
 
-Meant for cron at 5 minutes past 03:00, 11:00 and 19:00 UTC, the middle of the evening in the
+Meant for cron a few minutes past 03:00, 11:00 and 19:00 UTC, the middle of the evening in the
 Americas, in Asia & Oceania and in Europe & Africa. It pairs Steam's numbers with the Twitch fetch
 that started at the hour, waiting for it to finish if it's still running, and reads Steam right
 after, a few calls at a time. A game Steam keeps no count for, or whose call fails, has no row in
@@ -67,8 +67,8 @@ TWITCH_SQL = """
 class Command(RecordedCommand):
     help = (
         "Takes a Steam reading: the Steam players of every game with a page and a Steam app, with its"
-        " Twitch streams and viewers in the Twitch fetch just before. Meant for cron at 03:05, 11:05 and"
-        " 19:05 UTC; it waits for that hour's fetch to finish."
+        " Twitch streams and viewers in the Twitch fetch just before. Meant for cron a few minutes past 03:00,"
+        " 11:00 and 19:00 UTC; it waits for that hour's fetch to finish."
     )
 
     def handle(self, *args, **options):
