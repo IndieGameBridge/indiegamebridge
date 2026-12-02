@@ -5,10 +5,13 @@ import type { Metadata } from "next";
 import { PageFooter, PageFooterContent, PageHeader, Standouts, StandoutsContent } from "../../_components";
 import { ProgressLink as Link } from "../../_components/ProgressLink";
 import type { CurrentUser } from "../../_lib/auth";
+import { jsonLd } from "../../_lib/json-ld";
 import { serverFetch } from "../../_lib/server-fetch";
 import { SHARED_OPEN_GRAPH, SHARED_TWITTER } from "../../_lib/share-metadata";
+import { GameAbout, GameAboutContent } from "./GameAbout";
 import { HourBars, HourBarsContent, ShareBars, ShareBarsContent, StatTile, StatTiles } from "./GameCharts";
 import { GameHistory, GameHistoryContent } from "./GameHistory";
+import { GameSteam, GameSteamContent } from "./GameSteam";
 
 type AlsoPlayed = {
     title: string;
@@ -43,6 +46,10 @@ export type GamePageContent = {
     languages: ShareBarsContent | null;
     hours_of_day: HourBarsContent | null;
     weeks: ShareBarsContent | null;
+    // Its facts from IGDB and its Steam store page: null when IGDB says nothing about it.
+    about?: GameAboutContent | null;
+    // Its Steam players against its Twitch streams: null without a Steam reading in the 4 weeks.
+    steam?: GameSteamContent | null;
     // Its past months: null until a month it was streamed in has been counted, and absent from
     // an API older than the month by month section.
     history?: GameHistoryContent | null;
@@ -84,6 +91,35 @@ export function gamePageMetadata(content: GamePageContent): Metadata {
             title: content.seo_title,
             description: content.seo_description,
         },
+    };
+}
+
+function organizations(names: string[]) {
+    return names.map((name) => ({ "@type": "Organization", name }));
+}
+
+/** The page's structured data: a page about a video game, with the facts IGDB gives. Never a
+ * rating or a price: the page reviews nothing and sells nothing. */
+function gameJsonLd(content: GamePageContent, siteUrl: string) {
+    const facts = content.about?.structured;
+    const game: Record<string, unknown> = { "@type": "VideoGame", name: facts?.name ?? content.name };
+    if (facts) {
+        if (facts.genres.length) game.genre = facts.genres;
+        if (facts.platforms.length) game.gamePlatform = facts.platforms;
+        if (facts.developers.length) game.author = organizations(facts.developers);
+        if (facts.publishers.length) game.publisher = organizations(facts.publishers);
+        if (facts.released) game.datePublished = facts.released;
+        if (facts.same_as.length) game.sameAs = facts.same_as;
+    }
+    return {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        name: content.seo_title,
+        description: content.seo_description,
+        // Absolute, since structured data isn't resolved against the page.
+        url: `${siteUrl}/game/${content.slug}`,
+        isPartOf: { "@type": "WebSite", name: "IndieGameBridge", url: siteUrl },
+        about: game,
     };
 }
 
@@ -140,10 +176,12 @@ function GameStreamers({ cta, user }: { cta: StreamersCta; user: CurrentUser | n
 }
 
 /** A game's public page: who streamed it in the last 4 weeks, in which languages and sizes, when,
- * and what else they played. */
+ * what else they played, and its Steam players against its Twitch streams. */
 export function GamePageView({ content, user }: { content: GamePageContent; user: CurrentUser | null }) {
+    const siteUrl = process.env.FRONTEND_URL ?? "http://localhost:3000";
     return (
         <Fragment>
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(gameJsonLd(content, siteUrl)) }} />
             <PageHeader
                 user={user}
                 title={content.title}
@@ -162,6 +200,7 @@ export function GamePageView({ content, user }: { content: GamePageContent; user
                     <div className="max-w-[1000] mx-auto pt-24 pb-24 flex flex-col gap-16">
                         <Standouts standouts={content.summary} />
                         {content.tiles.length > 0 && <StatTiles tiles={content.tiles} />}
+                        {content.about && <GameAbout about={content.about} />}
                         {(content.sizes || content.languages) && (
                             <div className="flex flex-wrap gap-x-14 gap-y-16">
                                 {content.sizes && <ShareBars content={content.sizes} labelWidth="w-16" className="flex-1 basis-80" />}
@@ -170,6 +209,7 @@ export function GamePageView({ content, user }: { content: GamePageContent; user
                         )}
                         {content.hours_of_day && <HourBars content={content.hours_of_day} />}
                         {content.weeks && <ShareBars content={content.weeks} labelWidth="w-28" className="max-w-160" />}
+                        {content.steam && <GameSteam steam={content.steam} user={user} />}
                         {content.history && <GameHistory history={content.history} />}
                         {content.also_played && <AlsoPlayedGames also={content.also_played} />}
                         {content.cta && <GameStreamers cta={content.cta} user={user} />}

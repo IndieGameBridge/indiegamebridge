@@ -46,6 +46,12 @@ EVENING_WINDOWS = (WINDOWS_BY_STEP[2], WINDOWS_BY_STEP[1], WINDOWS_BY_STEP[0])
 EVENING_WINDOW_CODES = tuple(window.code for window in EVENING_WINDOWS)
 
 
+def window_at(moment: datetime) -> EveningWindow:
+    """The window a moment falls in: 03:00 UTC in the Americas', 11:00 in Asia & Oceania's."""
+    step = (int(moment.timestamp()) - FIRST_BOUNDARY_SECONDS) // WINDOW_SECONDS
+    return WINDOWS_BY_STEP[step % 3]
+
+
 def seconds_by_window(started_at: datetime, duration: int) -> dict[str, int]:
     """A stream's seconds in each window, split exactly at 07:00, 15:00 and 23:00 UTC."""
     seconds = {code: 0 for code in EVENING_WINDOW_CODES}

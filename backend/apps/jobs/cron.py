@@ -33,6 +33,29 @@ JOBS = (
         ("enriched", "Games enriched from IGDB"),
         ("not_found", "Games IGDB has no record of"),
         ("streams_updated", "Streams given new genres"),
+        ("facts_read", "Games whose facts were read again"),
+        ("facts_missing", "Games IGDB no longer has"),
+    )),
+    # At 03:05, 11:05 and 19:05 UTC, right after the Twitch fetch it pairs with. Its calls and the
+    # store's have a page of their own, Steam calls.
+    Job("read_steam_players", timedelta(hours=8), (
+        ("calls", "Steam calls"),
+        ("read", "Games read"),
+        ("games", "Games with a Steam app"),
+        ("no_count", "Apps Steam keeps no count for"),
+        ("errors", "Calls failed"),
+        ("rate_limited", "Calls turned away"),
+        ("not_read", "Apps left unread"),
+    )),
+    Job("read_steam_store", timedelta(days=1), (
+        ("calls", "Steam store calls"),
+        ("read", "Games read"),
+        ("due", "Games due"),
+        ("games", "Games with a Steam app"),
+        ("not_on_store", "Apps with no US store page"),
+        ("errors", "Calls failed"),
+        ("rate_limited", "Calls turned away"),
+        ("not_read", "Apps left unread"),
     )),
     Job("rebuild_search_stats", timedelta(hours=6), (
         ("rows", "Search rows"),

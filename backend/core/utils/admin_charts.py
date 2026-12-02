@@ -75,6 +75,16 @@ def window_days(raw):
     return days if days in WINDOWS else DEFAULT_WINDOW
 
 
+def window_links(request, days):
+    """The links to a page's time ranges, keeping its other parameters, the shown one marked."""
+    links = []
+    for one in WINDOWS:
+        params = request.GET.copy()
+        params["days"] = one
+        links.append({"label": f"Last {one} days", "href": f"?{params.urlencode()}", "selected": one == days})
+    return links
+
+
 def nice_ticks(top, count=4, integer=False):
     """Round values from 0 to just past top, about count steps: (values, the axis' top)."""
     top = top if top > 0 else 1
@@ -581,13 +591,8 @@ class GraphsAdminMixin:
         if not self.has_view_permission(request):
             raise PermissionDenied
         days = window_days(request.GET.get("days"))
-        windows = []
-        for one in WINDOWS:
-            params = request.GET.copy()
-            params["days"] = one
-            windows.append({"label": f"Last {one} days", "href": f"?{params.urlencode()}", "selected": one == days})
         return self.chart_page(request, self.graphs_title, {
             "days": days,
-            "windows": windows,
+            "windows": window_links(request, days),
             **self.graphs_context(request, days),
         })

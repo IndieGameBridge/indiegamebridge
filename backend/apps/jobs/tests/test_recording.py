@@ -23,7 +23,23 @@ class _Counting(RecordedCommand):
         self.stdout.write(self.style.SUCCESS("Done."))
 
 
+class _SavingAsItGoes(RecordedCommand):
+    def handle(self, *args, **options):
+        self.count(calls=500)
+        self.save_counts()
+        self.saved_while_running = JobRun.objects.get().counts
+        self.count(calls=250)
+
+
 class RecordedCommandTests(TestCase):
+    def test_saves_its_counts_while_it_runs(self):
+        command = _SavingAsItGoes()
+
+        call_command(command, stdout=StringIO())
+
+        self.assertEqual(command.saved_while_running, {"calls": 500})
+        self.assertEqual(JobRun.objects.get().counts, {"calls": 750})
+
     def test_records_the_run_its_counts_and_what_it_printed(self):
         out = StringIO()
         command = _Counting()

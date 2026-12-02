@@ -59,11 +59,12 @@ def _make_isgame(host_game_id, igdb_game_id):
 
 class EnrichIgdbGamesTests(TestCase):
     def test_already_enriched_isgame_skips_igdb_call(self):
-        """An `isgame` Game with at least one linked genre is treated as
+        """An `isgame` Game with at least one linked genre, and facts read lately, is treated as
         enriched and must not trigger an IGDB request."""
         genre = _make_genre()
         game = _make_isgame(host_game_id=100, igdb_game_id=12345)
         game.genres.add(genre)
+        Game.objects.filter(pk=game.pk).update(facts_read_at=timezone.now() - timedelta(days=29))
 
         patcher, instance = _patch_igdb_client()
         try:
@@ -318,7 +319,9 @@ class EnrichIgdbGamesTests(TestCase):
         finally:
             patcher.stop()
 
-        called_ids = instance.get_games_by_ids.call_args.args[0]
+        # The first request enriches; the one after reads the facts of the games left for later,
+        # which stay unenriched.
+        called_ids = instance.get_games_by_ids.call_args_list[0].args[0]
         self.assertEqual(len(called_ids), 3)
         self.assertEqual(Game.objects.exclude(host_name="").count(), 3)
 
@@ -404,3 +407,115 @@ class EnrichIgdbGamesTests(TestCase):
         game.refresh_from_db()
         self.assertEqual(len(game.host_name), 255)
         self.assertEqual(len(game.host_url), 1024)
+
+
+# An IGDB record with the facts the game pages show, as get_games_by_ids returns it.
+def _record_with_facts(igdb_id, name="Stardew Valley"):
+    return {
+        "id": igdb_id,
+        "name": name,
+        "summary": "",
+        "url": "https://www.igdb.com/games/stardew-valley",
+        "genres": [32],
+        "involved_companies": [
+            {"id": 3, "company": {"name": "Chucklefish Games"}, "developer": False, "publisher": True},
+            {"id": 1, "company": {"name": "ConcernedApe"}, "developer": True, "publisher": True},
+            {"id": 2, "company": {"name": "Sickhead Games"}, "developer": False, "publisher": False, "porting": True},
+        ],
+        "platforms": [{"name": "Nintendo Switch"}, {"name": "Mac"}, {"name": "PC (Microsoft Windows)"}],
+        "external_games": [{"uid": "413150", "url": "https://store.steampowered.com/app/413150", "external_game_source": 1}],
+        "websites": [
+            {"id": 9, "type": 13, "url": "https://store.steampowered.com/app/413150"},
+            {"id": 7, "type": 1, "url": "http://www.stardewvalley.net"},
+        ],
+    }
+
+
+class GameFactsTests(TestCase):
+    """The facts the game pages show: read with the rest for a new game, read again once they're
+    30 days old, and kept when IGDB loses the game."""
+
+    def test_a_new_game_gets_its_facts(self):
+        _make_genre(host_genre_id=32)
+        game = _make_isgame(host_game_id=100, igdb_game_id=17000)
+
+        patcher, _ = _patch_igdb_client(get_games_by_ids_response=[_record_with_facts(17000)])
+        try:
+            call_command("enrich_igdb_games", stdout=mock.Mock())
+        finally:
+            patcher.stop()
+
+        game.refresh_from_db()
+        self.assertEqual(game.developers, ["ConcernedApe"])
+        self.assertEqual(game.publishers, ["ConcernedApe", "Chucklefish Games"])
+        self.assertEqual(game.platforms, ["Mac", "Nintendo Switch", "PC (Microsoft Windows)"])
+        self.assertEqual(game.steam_app_id, 413150)
+        self.assertEqual(game.website_url, "http://www.stardewvalley.net")
+        self.assertIsNotNone(game.facts_read_at)
+
+    def test_facts_are_read_again_once_30_days_old(self):
+        genre = _make_genre(host_genre_id=32)
+        old = _make_isgame(host_game_id=100, igdb_game_id=17000)
+        recent = _make_isgame(host_game_id=101, igdb_game_id=17001)
+        for game in (old, recent):
+            game.genres.add(genre)
+        Game.objects.filter(pk=old.pk).update(facts_read_at=timezone.now() - timedelta(days=31), steam_app_id=1)
+        Game.objects.filter(pk=recent.pk).update(facts_read_at=timezone.now() - timedelta(days=29))
+
+        patcher, instance = _patch_igdb_client(get_games_by_ids_response=[_record_with_facts(17000)])
+        try:
+            call_command("enrich_igdb_games", stdout=mock.Mock())
+        finally:
+            patcher.stop()
+
+        instance.get_games_by_ids.assert_called_once_with([17000])
+        old.refresh_from_db()
+        self.assertEqual(old.steam_app_id, 413150)
+        self.assertEqual(Game.objects.get(pk=recent.pk).steam_app_id, None)
+        from apps.jobs.models import JobRun
+        self.assertEqual(JobRun.objects.get(job="enrich_igdb_games").counts, {"facts_read": 1, "facts_missing": 0})
+
+    def test_a_game_igdb_lost_keeps_its_facts_till_they_are_due_again(self):
+        genre = _make_genre(host_genre_id=32)
+        game = _make_isgame(host_game_id=100, igdb_game_id=17000)
+        game.genres.add(genre)
+        Game.objects.filter(pk=game.pk).update(
+            facts_read_at=timezone.now() - timedelta(days=40), steam_app_id=413150, developers=["ConcernedApe"],
+        )
+
+        patcher, _ = _patch_igdb_client(get_games_by_ids_response=[])
+        try:
+            call_command("enrich_igdb_games", stdout=mock.Mock())
+        finally:
+            patcher.stop()
+
+        game.refresh_from_db()
+        self.assertEqual((game.steam_app_id, game.developers), (413150, ["ConcernedApe"]))
+        self.assertGreater(game.facts_read_at, timezone.now() - timedelta(minutes=1))
+
+
+class BackfillGameFactsTests(TestCase):
+    def test_reads_the_games_never_read_the_pages_first(self):
+        from apps.streams.models import GamePage
+
+        quiet = _make_isgame(host_game_id=100, igdb_game_id=1)
+        busy = _make_isgame(host_game_id=101, igdb_game_id=2)
+        busier = _make_isgame(host_game_id=102, igdb_game_id=3)
+        done = _make_isgame(host_game_id=103, igdb_game_id=4)
+        Game.objects.filter(pk=done.pk).update(facts_read_at=timezone.now() - timedelta(days=90))
+        GamePage.objects.create(game=busy, slug="busy", streamers=20)
+        GamePage.objects.create(game=busier, slug="busier", streamers=50)
+
+        patcher = mock.patch("apps.fetch.management.commands.backfill_game_facts.IgdbApiClient")
+        client = patcher.start().return_value.__enter__.return_value
+        client.get_games_by_ids.side_effect = lambda ids: [_record_with_facts(igdb_id) for igdb_id in ids]
+        try:
+            call_command("backfill_game_facts", stdout=mock.Mock())
+        finally:
+            patcher.stop()
+
+        client.get_games_by_ids.assert_called_once_with([3, 2, 1])
+        self.assertEqual(Game.objects.filter(steam_app_id=413150).count(), 3)
+        quiet.refresh_from_db()
+        self.assertIsNotNone(quiet.facts_read_at)
+        self.assertIsNone(Game.objects.get(pk=done.pk).steam_app_id)

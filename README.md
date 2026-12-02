@@ -18,7 +18,7 @@ A possible next step is AI-curated streamer lists, built on the personal lists f
 - **Exports:** any list or set of search results as an Excel, CSV or JSON file, with each streamer's days streamed in the last 28 days and their dates.
 - **Genre Trends** (public): Twitch's game genres compared by streams, streamers and hours streamed over the last four weeks, as a market reference for developers. An overview adds up every language, and each language has a page of its own, which says in a few sentences built from its numbers which genres it favours compared with the other languages, and where Indie stands.
 - **Games** (public): the games streamed most right now, narrowed by streamer size, genre and release year, or found by name. Each game opens a chart of the streams live in every hour of the last four weeks, a line per language, so a streamer can see which hours are quiet, and a game with a page of its own links to it. An overview adds up every language, and each language has a page of its own, which names its most streamed game and the top games that rank far lower in the other languages. A short guide follows the list.
-- **Game pages** (public): a game gets a page at `/game/<name>` once 10 different streamers played it within four weeks, and keeps it. It shows how many streamers played it in the last four weeks, in how many streams and hours; their sizes and languages against indie games (or every game, for the rest); the hours of the day it's streamed; its streamers week by week; and the games its streamers played far more often than streamers in general. Under that comes its history, month by month since May 2026: streamers, streams, hours played, hours watched and average viewers, for the page languages together and in a table per language. Sentences built from the numbers say what stands out, in both parts, each only where the game's own numbers show it. A page never moves, goes away or leaves search engines' reach: with fewer than 5 streamers it shows totals only, and with none it says when the game was last streamed. Signed-in users open the game's streamers in the search, a language at a time.
+- **Game pages** (public): a game gets a page at `/game/<name>` once 10 different streamers played it within four weeks, and keeps it. It shows how many streamers played it in the last four weeks, in how many streams and hours; their sizes and languages against indie games (or every game, for the rest); the hours of the day it's streamed; its streamers week by week; and the games its streamers played far more often than streamers in general. It names the game's developers, publishers, platforms and release from IGDB, and its price, reviews and Metacritic score from its Steam store page, with links to both and to its official site. For a game on Steam, it sets its players there against its streams on Twitch, read three times a day in the middle of the evening in the Americas, in Asia & Oceania and in Europe & Africa, by evening and by week. Under that comes its history, month by month since May 2026: streamers, streams, hours played, hours watched and average viewers, for the page languages together and in a table per language. Sentences built from the numbers say what stands out, in both parts, each only where the game's own numbers show it. A page never moves, goes away or leaves search engines' reach: with fewer than 5 streamers it shows totals only, and with none it says when the game was last streamed. Signed-in users open the game's streamers in the search, a language at a time.
 - **Privacy controls:** a streamer can opt out, which erases what was collected about them and keeps them out of future polls and the archive files. Signed-in users can turn off usage tracking, exclude their own streams or delete their account. Searches and streamer lookups are recorded without the user who ran them, and a lookup without the streamer looked up. Sign-in, search, lookup and export records, and contact messages, are deleted after 12 months.
 
 ## How it works
@@ -31,16 +31,20 @@ The system has two halves: scheduled management commands that **collect and shap
 |---|---|---|
 | `fetch_twitch_streams` | every 20 minutes | Polls Helix `streams` with one thread per language and keeps the streams in a game category. Each poll round is written as one batched upsert, which adds a snapshot (game, viewers, time) to every live stream. Then it finalizes the streams that ended: one with at least two snapshots and 3 viewers is kept as `offline`, the rest are dropped. A run takes about 1–3 minutes. |
 | `categorize_games` | hourly | Asks Helix `games` about categories new to the database. Those with an IGDB id become games, the rest (Just Chatting, say) non-games. |
-| `enrich_igdb_games` | hourly | Fills games in from IGDB, with genres, summary and link, then updates the genres of the streams that played them. |
+| `enrich_igdb_games` | hourly | Fills games in from IGDB, with genres, summary and link, then updates the genres of the streams that played them. It also reads the facts the game pages show (developers, publishers, platforms, Steam app and official site): for new games, and again for up to 1,000 games a run once their facts are 30 days old. `backfill_game_facts` read them once for every game. |
 | `approve_streams` | hourly | Approves the ended streams that played a game and deletes those that didn't. A stream still waiting on an uncategorized game is left for the next run. |
 | `rebuild_search_stats` | every 6 hours | Rebuilds the search table in one pass: one read of the streams table, then only the rows whose numbers changed are written. The same pass splits each stream at 07:00, 15:00 and 23:00 UTC to find the part of the day holding most of a streamer's time, and lists the games each streamer played, for the game pages' links. |
 | `rebuild_game_stats` | every 6 hours | Counts the streams live in each hour of the last 4 weeks, per game, language and streamer size, and sorts each list once, for the Games page. |
 | `rebuild_game_pages` | every 6 hours | Gives a page to each game once 10 different streamers played it within 4 weeks, at an address made from its name, and rewrites every page's numbers. One read of the approved streams, without their snapshots; the streamers' sizes come from the search table, and the hours of the day from `GameStats`, which it runs 2 hours after. |
+| `read_steam_players` | 3 times a day | At 03:05, 11:05 and 19:05 UTC, the middle of the evening in the Americas, in Asia & Oceania and in Europe & Africa, reads how many people play each game with a page and a Steam app on Steam: one Steam Web API call per app, 4 at a time. It pairs each count with the game's live streams and viewers in that hour's Twitch fetch, waiting for the fetch to finish, and writes a row per game. A run takes a few minutes. |
+| `read_steam_store` | daily | Reads the Steam store page of each game whose newest store reading is a week old: its price, reviews, Early Access, release state and Metacritic score. At most a sixth of the apps a run, one call every 2 seconds, so each game is read about once a week. |
 | `rebuild_genre_stats` | daily | Recomputes the Genre Trends numbers in one pass, before the page is rebuilt. |
 | `refresh_distribution` | daily | Recomputes the home page's chart of streamers by peak viewers. |
 | `update_cached_pages` | hourly | Pre-renders the pages' payloads. Home and Streamers hold real streamers and games, so the hourly run keeps their numbers fresh and takes an opted-out streamer off them within the hour. |
 | `delete_expired_personal_data` | daily | Deletes the sign-in, search, lookup and export records and the contact messages older than 12 months. |
 | `archive_streams` | daily | Keeps the stream archive: on the 1st, writes the month that just ended to a Parquet file and counts its game history from it; every day, deletes from Postgres the streams older than 5 weeks, by the ids in their month's file; on Mondays, rewrites the files that still hold streamers who opted out. `remove_opted_out_from_archive` runs that cleanup by hand. |
+
+The two Steam jobs count every call they make and stop once the calls of the last 24 hours, theirs together, reach 80,000, below the 100,000 a day that Valve's Steam Web API terms allow.
 
 ### Read models
 
@@ -50,6 +54,7 @@ Search never scans the streams table, which holds tens of millions of rows. A re
 - Genre Trends reads `GenreStats`, rebuilt in one pass once a day. A stream's hours are split across the games it played, by snapshot, and a game's hours count toward each of its genres, so non-game time such as Just Chatting doesn't count.
 - The Games pages read `GameStats`, rebuilt in one pass every 6 hours: one row per game, language and streamer size group, holding that line's hours and its place in its list. The newest hour decides the order and an older hour only breaks a tie, so a search reads a stored position instead of comparing 4 weeks of hours.
 - The game pages read `GamePage`, one row per page, rebuilt every 6 hours: the page's numbers, and its address, stored when the page is made so it never changes. A game nobody streams any more keeps its row at zero, so its page stays. The sizes and languages the pages compare with, for indie games and for every game, are kept beside them in `JsonCache`.
+- Their Steam section reads `SteamReading`, one row per game and reading: its Steam players and, at the same moment, its Twitch streams and viewers in all 13 collected languages. Their About section reads the facts kept on each game and its newest `SteamStoreReading`, one row per game and week.
 - Their month by month history reads `GameMonthStats`: one row per game, month and language, plus one adding up the page languages. Each month is counted once, from its archive file, so a past month never costs a read of the streams table.
 - Streamer sizes are one set of groups by peak viewers (`apps/streams/size_groups.py`), shared by the home page's chart, the streamer search, the Games pages and the game pages.
 - Public page payloads are pre-rendered into `CachedPage` and served as stored. The home page shows a block per feature, each with a small sample of real data, and headline counts read from the search table.
@@ -72,6 +77,7 @@ Every cron run is recorded: when it ran, how long it took, whether it failed, an
 - **Fetch runs:** run time against the 15-minute limit, where the time goes, and Helix requests per minute against Twitch's limit of 800, plus what each run collected, for all languages or one of them.
 - **Job runs:** a table of every job that flags the overdue ones, plus each job's run times and its counts per day.
 - **Busy time:** every job's runs minute by minute over a 3-hour window, for finding free minutes to deploy or to add a cron job in.
+- **Steam calls:** the Steam jobs' calls per day against their budget and Valve's limit, the calls of the last 24 hours, and each run's calls, the games it read, and the calls that failed or Steam turned away.
 - **Exports:** exports per day, and how many repeat an earlier one.
 
 The pipeline's jobs also ping Healthchecks.io when they succeed.
@@ -80,7 +86,7 @@ The pipeline's jobs also ping Healthchecks.io when they succeed.
 
 Next.js (App Router) with server-side rendering and Tailwind CSS, deployed to Cloudflare Workers via OpenNext. Its middleware passes `/api/`, `/auth/` and `/accounts/` through to Django, so the auth cookies stay first-party, and renews an expired access token on the way. Its calls to the API, and those of the server-rendered pages, carry the visitor's address as Cloudflare saw it, so the rate limits count each visitor.
 
-The pages are home, Genre Trends, Games, the game pages (`/game/<name>`), streamer search (`/streamers`) and profiles, the dashboard and its lists, account, sign-in, opt-out, contact and the privacy policy. They come with page metadata, Open Graph tags with a shared preview picture, `robots`, a `sitemap` that lists every game page, and an `llms.txt` that tells AI assistants what each public page shows and names the most streamed game pages. The Genre Trends pages also carry schema.org `Dataset` structured data; the Genre Trends and Games overviews and the public streamer search page carry their FAQs.
+The pages are home, Genre Trends, Games, the game pages (`/game/<name>`), streamer search (`/streamers`) and profiles, the dashboard and its lists, account, sign-in, opt-out, contact and the privacy policy. They come with page metadata, Open Graph tags with a shared preview picture, `robots`, a `sitemap` that lists every game page, and an `llms.txt` that tells AI assistants what each public page shows and names the most streamed game pages. The Genre Trends pages also carry schema.org `Dataset` structured data, and the game pages `WebPage` data about a `VideoGame`; the Genre Trends and Games overviews and the public streamer search page carry their FAQs.
 
 ### Auth and security
 
@@ -97,24 +103,24 @@ The pages are home, Genre Trends, Games, the game pages (`/game/<name>`), stream
 
 ## Tech stack
 
-- **Backend:** Python, Django 6, Django REST Framework, PostgreSQL, Redis and Gunicorn. PyArrow writes the Parquet archive and counts the game history from it, XlsxWriter the Excel exports, and HTTPX makes the Twitch and IGDB calls.
+- **Backend:** Python, Django 6, Django REST Framework, PostgreSQL, Redis and Gunicorn. PyArrow writes the Parquet archive and counts the game history from it, XlsxWriter the Excel exports, and HTTPX makes the Twitch, IGDB and Steam calls.
 - **Auth:** django-allauth (Twitch) and djangorestframework-simplejwt.
 - **Frontend:** Next.js 16, React 19, TypeScript, Tailwind CSS 4, and OpenNext on Cloudflare Workers.
-- **Data sources:** the [Twitch Helix API](https://dev.twitch.tv/docs/api/reference/) and the [IGDB API](https://api-docs.igdb.com/).
+- **Data sources:** the [Twitch Helix API](https://dev.twitch.tv/docs/api/reference/), the [IGDB API](https://api-docs.igdb.com/), and Steam: the [Steam Web API](https://steamcommunity.com/dev) for player counts, and the store's app details for prices and reviews.
 
 ## Project layout
 
 ```
 backend/
-  core/              settings, URLs, the admin's chart engine, the Twitch and IGDB clients
-  apps/fetch/        the Twitch polling pipeline and its run records
+  core/              settings, URLs, the admin's chart engine, the Twitch, IGDB and Steam clients
+  apps/fetch/        the Twitch polling pipeline and its run records, the IGDB facts and the Steam readings
   apps/streams/      streams, streamers and games, the search, Games, game page and Genre Trends read models, the archive
   apps/userlists/    personal lists
   apps/exports/      Excel, CSV and JSON exports
   apps/users/        accounts, sign-in, opt-out, account settings and the usage records
   apps/pages/        pre-rendered page payloads
   apps/api/          the streamer and game searches, the streamer lookup, the Games chart, the game pages, the distribution and page endpoints
-  apps/jobs/         run records and graphs for the scheduled jobs
+  apps/jobs/         run records and graphs for the scheduled jobs, and the Steam calls page
   apps/contact/      the contact form
 frontend/            the Next.js app
 docs/                design notes for planned features

@@ -11,7 +11,7 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
             "description": f"How IndieGameBridge collects, uses, and protects your data.",
             "return_home": f"Return to Home Page",
             "contact_link_text": f"Contact page",
-            "last_updated": f"Last updated: December 1, 2026",
+            "last_updated": f"Last updated: December 2, 2026",
             "intro": f"This Privacy Policy explains what data IndieGameBridge collects, why we"
                 f" collect it, and the choices you have. IndieGameBridge helps indie game"
                 f" developers discover Twitch streamers by aggregating publicly available"
@@ -78,7 +78,8 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                 {
                     "heading": f"Third-Party Services",
                     "body": f"We rely on Twitch for authentication and as our source of stream"
-                        f" data, and on IGDB for game metadata. Signing in with Twitch is also"
+                        f" data, on IGDB for game metadata, and on Steam for games' store details"
+                        f" and player counts. Signing in with Twitch is also"
                         f" subject to Twitch's own privacy policy. To find a sign-in's approximate"
                         f" location, we send its IP address to ipinfo.io. The contact form is"
                         f" protected from bots by Cloudflare Turnstile, and the site is hosted by"

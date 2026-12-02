@@ -46,6 +46,9 @@ class RecordedCommand(BaseCommand):
     # What followed the command's name in manage.py's arguments; call_command has none.
     arguments = ""
 
+    # The run's JobRun while it runs; None for a dry run, which isn't recorded.
+    run = None
+
     def run_from_argv(self, argv):
         self.arguments = shlex.join(argv[2:])
         super().run_from_argv(argv)
@@ -54,14 +57,21 @@ class RecordedCommand(BaseCommand):
         """Add to what the run has done, as in self.count(approved=12, deleted=3)."""
         self.counts.update(amounts)
 
+    def save_counts(self):
+        """Write the counts so far to the run's JobRun, so the admin shows how a long run is
+        going before it ends; the end writes them anyway."""
+        if self.run is not None:
+            JobRun.objects.filter(pk=self.run.pk).update(counts=dict(self.counts))
+
     def execute(self, *args, **options):
         self.counts = Counter()
+        self.run = None
         if options.get("dry_run"):
             return super().execute(*args, **options)
 
         printed = io.StringIO()
         options["stdout"] = _Tee(options.get("stdout") or self.stdout._out, printed)
-        run = JobRun.objects.create(
+        run = self.run = JobRun.objects.create(
             job=self.__module__.rsplit(".", 1)[-1],
             arguments=self.arguments[:255],
             started_at=timezone.now(),

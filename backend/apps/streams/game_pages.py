@@ -8,14 +8,16 @@ every game for the rest.
 """
 
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from django.db.models import Count
+from django.utils import timezone
 from django.utils.text import slugify
 
+from apps.streams.evening_windows import EVENING_WINDOW_CODES, EVENING_WINDOWS, window_at
 from apps.streams.languages import ALL_LANGUAGES, COLLECTED_SINCE, LANGUAGE_NAMES, PAGE_LANGUAGES, day_month_year, names_of
-from apps.streams.models import ArchivedMonth, GameMonthStats, GamePage, JsonCache
+from apps.streams.models import ArchivedMonth, GameMonthStats, GamePage, JsonCache, SteamReading, SteamStoreReading
 from apps.streams.size_groups import PEAK_THRESHOLDS, SIZE_GROUPS
 
 # A game gets a page the first time this many different streamers played it in 4 weeks.
@@ -81,6 +83,20 @@ VIEWERS_RATIO = 2
 # What a hidden number shows, and says on hover.
 HIDDEN = "–"
 HIDDEN_HINT = "1 to 4 streamers: only their totals are shown."
+
+# A game's Steam store page. Links to it are followed, as Valve's API terms ask.
+STEAM_STORE_URL = "https://store.steampowered.com/app/{}/"
+# The Steam section averages the readings of the last 4 weeks, as the rest of the page counts.
+STEAM_DAYS = 28
+# One evening's players per stream are worth naming against another's from this many times them.
+SCARCE_RATIO = 1.25
+# Where it's evening, as the Steam section's sentences say it: "in the evening in the Americas".
+EVENING_PLACES = {"americas": "the Americas", "europe": "Europe & Africa", "asia": "Asia & Oceania"}
+# The Steam section's tables: each column's name, and whether it holds numbers.
+STEAM_COLUMNS = (
+    ("Steam players", True), ("Twitch streams", True), ("Twitch viewers", True), ("Players per stream", True),
+    ("Readings", True),
+)
 
 
 def slug_base(name: str) -> str:
@@ -169,8 +185,10 @@ class GamePageContent:
     """One game's page, as the API serves it: its text, numbers and links. Details only from
     DETAIL_MIN_STREAMERS streamers; below that, the totals."""
 
-    def __init__(self, page: GamePage, baselines: dict | None, genres: list[str]):
+    def __init__(self, page: GamePage, baselines: dict | None, genres: list[str], steam: bool = False):
         self.page = page
+        # Whether the page has a Steam section, which its search description then names.
+        self.steam = steam
         self.game = page.game
         self.numbers = page.numbers or {}
         self.details = page.streamers >= DETAIL_MIN_STREAMERS
@@ -228,6 +246,11 @@ class GamePageContent:
             )
         if not self.details:
             return f"How many streamers played {name} on Twitch in the last 4 weeks."
+        if self.steam:
+            return (
+                f"{self.page.streamers:,} streamers played {name} on Twitch in the last 4 weeks. See their sizes and"
+                " languages, the hours it's streamed, and its Steam players against its Twitch streams."
+            )
         return (
             f"{self.page.streamers:,} streamers played {name} on Twitch in the last 4 weeks. See their sizes, their"
             " languages, the hours it's streamed and the games they also played."
@@ -866,10 +889,320 @@ class GameHistoryContent:
         ]
 
 
-def page_content(page: GamePage) -> dict:
+class GameAboutContent:
+    """A game page's facts about the game itself, from IGDB: who made and published it, its
+    platforms and release; its numbers from its Steam store page, read about once a week; and
+    links to that store page, its IGDB entry and its official site. The same facts, structured,
+    give the page's VideoGame markup. Never a copied description or an image: those are the
+    publishers'."""
+
+    def __init__(self, game, genres: list[str]):
+        self.game = game
+        self.genres = genres
+        self.store = (
+            SteamStoreReading.objects.filter(game=game).order_by("-taken_on").first() if game.steam_app_id else None
+        )
+
+    def payload(self) -> dict | None:
+        game = self.game
+        facts = []
+        for label, names in (("Developer", game.developers), ("Publisher", game.publishers)):
+            if names:
+                facts.append({"label": label if len(names) == 1 else f"{label}s", "value": _names(names)})
+        if game.platforms:
+            facts.append({"label": "Platforms" if len(game.platforms) > 1 else "Platform", "value": ", ".join(game.platforms)})
+        if game.release_date:
+            facts.append({"label": "Released", "value": day_month_year(game.release_date)})
+        store = self._store_text()
+        if store:
+            facts.append({"label": "On Steam", "value": store})
+        links = self._links()
+        if not facts and not links:
+            return None
+        sources = "The facts come from IGDB" + (
+            f"; the Steam numbers from its store page on {day_month_year(self.store.taken_on)}." if store else "."
+        )
+        return {
+            "title": f"About {game.host_name}",
+            "facts": facts,
+            "links": links,
+            "caption": sources,
+            # For the page's VideoGame markup.
+            "structured": {
+                "name": game.host_name,
+                "genres": self.genres,
+                "developers": game.developers,
+                "publishers": game.publishers,
+                "platforms": game.platforms,
+                "released": game.release_date.isoformat() if game.release_date else None,
+                "same_as": [link["href"] for link in links],
+            },
+        }
+
+    def _store_text(self) -> str:
+        """Its store page as one line: "$14.99 · 909,135 reviews · Metacritic 89"."""
+        store = self.store
+        if store is None:
+            return ""
+        parts = []
+        if store.coming_soon:
+            parts.append("Coming soon")
+        if store.early_access:
+            parts.append("Early Access")
+        if store.is_free:
+            parts.append("Free")
+        elif store.price_cents:
+            parts.append(f"${store.price_cents / 100:,.2f}")
+        if store.reviews:
+            parts.append(_plural(store.reviews, "review", "reviews"))
+        if store.metacritic:
+            parts.append(f"Metacritic {store.metacritic}")
+        return " · ".join(parts)
+
+    def _links(self) -> list[dict]:
+        """Its Steam store page and IGDB entry, followed; its official site, which IGDB doesn't vouch
+        for and whose address can change hands, nofollow."""
+        game = self.game
+        links = []
+        if game.steam_app_id:
+            links.append({"label": "Steam store page", "href": STEAM_STORE_URL.format(game.steam_app_id), "nofollow": False})
+        if game.host_url.startswith("https://www.igdb.com/"):
+            links.append({"label": "IGDB", "href": game.host_url, "nofollow": False})
+        if game.website_url:
+            links.append({"label": "Official website", "href": game.website_url, "nofollow": True})
+        return links
+
+
+def _average(values) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def _per_stream(players: float, streams: float) -> float | None:
+    return players / streams if streams else None
+
+
+def _amount(value: float) -> str:
+    """An average as the tables write it: 2.3 below 10, 41,200 from there."""
+    return f"{value:,.1f}" if value < 10 else f"{round(value):,}"
+
+
+class GameSteamContent:
+    """A game page's Steam section: its players on Steam against its streams on Twitch at the
+    readings of the last 4 weeks, by evening window and by week; and its newest reading, as a
+    sentence for the page's summary. None for a game with no reading."""
+
+    def __init__(self, game, numbers: dict, now=None):
+        self.game = game
+        self.numbers = numbers
+        self.now = now or timezone.now()
+        self.readings = (
+            list(SteamReading.objects.filter(game=game, taken_at__gte=self.now - timedelta(days=STEAM_DAYS)).order_by("-taken_at"))
+            if game.steam_app_id else []
+        )
+        # A game read before, but not lately, still says what its newest reading was.
+        self.newest = self.readings[0] if self.readings else (
+            SteamReading.objects.filter(game=game).order_by("-taken_at").first() if game.steam_app_id else None
+        )
+        self.shared_with = self._shared_with() if self.newest else []
+
+    def _shared_with(self) -> list[str]:
+        """The other games with pages that are the same app on Steam, whose players its count
+        includes: the Kingdom Hearts games of one collection, or eFootball's yearly categories."""
+        others = (
+            GamePage.objects.filter(game__steam_app_id=self.game.steam_app_id).exclude(game_id=self.game.pk)
+            .order_by("-streamers", "id").values_list("name", "game__host_name")
+        )
+        return [name or host_name for name, host_name in others]
+
+    def _shared_sentence(self) -> str:
+        """"On Steam it's one app with Kingdom Hearts Final Mix and 2 more, ...": empty when it's
+        an app of its own."""
+        names = self.shared_with
+        if not names:
+            return ""
+        named = names[:3] + ([f"{len(names) - 3} more"] if len(names) > 3 else [])
+        return f"On Steam it's one app with {_names(named)}, so its players there include theirs."
+
+    def newest_sentence(self) -> str | None:
+        """The newest reading: "At 19:05 UTC on 2 December 2026, 53,515 people were playing it on
+        Steam and 63 of its streams were live on Twitch: one stream for every 849 players." For an
+        app it shares with other games, a sentence saying so follows."""
+        if self.newest is None:
+            return None
+        return " ".join(part for part in (self._reading_sentence(self.newest), self._shared_sentence()) if part)
+
+    @staticmethod
+    def _reading_sentence(reading) -> str:
+        at = f"At {reading.taken_at:%H:%M} UTC on {day_month_year(reading.taken_at.date())}"
+        players, streams = reading.steam_players, reading.twitch_streams
+        playing = _plural(players, "person was playing it", "people were playing it")
+        live = _plural(streams, "of its streams was live", "of its streams were live")
+        if not players and not streams:
+            return f"{at}, nobody was playing it on Steam or streaming it on Twitch."
+        if not players:
+            return f"{at}, nobody was playing it on Steam, while {live} on Twitch."
+        if not streams:
+            return f"{at}, {playing} on Steam, and none of its streams were live on Twitch."
+        if players < streams:
+            return f"{at}, {playing} on Steam, fewer than its {streams:,} streams live on Twitch."
+        ratio = round(players / streams)
+        if ratio == 1:
+            return f"{at}, {playing} on Steam and {live} on Twitch: about one player for each stream."
+        return f"{at}, {playing} on Steam and {live} on Twitch: one stream for every {ratio:,} players."
+
+    def payload(self) -> dict | None:
+        if not self.readings:
+            return None
+        windows = self._by_window()
+        top = self._top_language()
+        oldest = self.readings[-1].taken_at
+        since = (
+            f" In these 4 weeks, its readings start on {day_month_year(oldest.date())}."
+            if oldest > self.now - timedelta(days=STEAM_DAYS - 1) else ""
+        )
+        return {
+            "title": "Steam players and Twitch streams",
+            "caption": "How many played it on Steam against how many streamed it on Twitch, at the same moments:"
+                " three readings a day, in the middle of the evening in each part of the world. Averages of the last"
+                " 4 weeks." + since + (f" {self._shared_sentence()}" if self.shared_with else ""),
+            "text": " ".join(self._window_sentences(windows)),
+            "windows": {
+                "title": "By evening",
+                "columns": _columns((("Evening in", False), *STEAM_COLUMNS)),
+                "rows": [
+                    {
+                        "label": window.label,
+                        "note": f"read at about {(window.start_hour + 4) % 24:02d}:00 UTC",
+                        "cells": self._cells(windows[window.code]),
+                        "href": self._search_href(window.code, top),
+                    }
+                    for window in EVENING_WINDOWS if windows[window.code]
+                ],
+            },
+            "weeks": {
+                "title": "By week",
+                "columns": _columns((("Week", False), *STEAM_COLUMNS)),
+                "rows": [
+                    {"label": label, "cells": self._cells(readings)}
+                    for label, readings in zip(WEEK_LABELS, self._by_week()) if readings
+                ],
+            },
+            "links_text": (
+                f"Each evening opens the search for its {LANGUAGE_NAMES[top]} streamers who stream mostly then."
+                if top else None
+            ),
+        }
+
+    def _by_window(self) -> dict[str, list]:
+        windows = {window.code: [] for window in EVENING_WINDOWS}
+        for reading in self.readings:
+            windows[window_at(reading.taken_at).code].append(reading)
+        return windows
+
+    def _by_week(self) -> list[list]:
+        """The readings of each of the last 4 weeks, the newest first."""
+        weeks = [[] for _ in WEEK_LABELS]
+        for reading in self.readings:
+            index = min(int((self.now - reading.taken_at) / timedelta(days=7)), len(WEEK_LABELS) - 1)
+            weeks[index].append(reading)
+        return weeks
+
+    @staticmethod
+    def _cells(readings) -> list[str]:
+        players = _average([one.steam_players for one in readings])
+        streams = _average([one.twitch_streams for one in readings])
+        viewers = _average([one.twitch_viewers for one in readings])
+        per_stream = _per_stream(players, streams)
+        return [
+            f"{round(players):,}",
+            _amount(streams),
+            f"{round(viewers):,}",
+            _amount(per_stream) if per_stream is not None else "No streams",
+            f"{len(readings):,}",
+        ]
+
+    def _window_sentences(self, windows) -> list[str]:
+        """Where its streams were scarcest against its players, and any evening with players but no
+        streams at all."""
+        averages = {
+            code: (_average([one.steam_players for one in readings]), _average([one.twitch_streams for one in readings]))
+            for code, readings in windows.items() if readings
+        }
+        sentences = []
+        unstreamed = [code for code, (players, streams) in averages.items() if players >= 1 and not streams]
+        if unstreamed:
+            sentences.append(
+                f"In the evening in {_names([EVENING_PLACES[code] for code in unstreamed])}, it had players on Steam"
+                " but no streams on Twitch at any reading."
+            )
+        ratios = {
+            code: players / streams for code, (players, streams) in averages.items() if streams and players >= 1
+        }
+        if len(ratios) >= 2:
+            scarce = max(ratios, key=lambda code: (ratios[code], -EVENING_WINDOW_CODES.index(code)))
+            common = min(ratios, key=lambda code: (ratios[code], EVENING_WINDOW_CODES.index(code)))
+            if ratios[scarce] >= SCARCE_RATIO * ratios[common]:
+                sentences.append(
+                    f"Its streams were scarcest against its players in the evening in {EVENING_PLACES[scarce]}:"
+                    f" {_amount(ratios[scarce])} players per stream, against {_amount(ratios[common])} in the evening"
+                    f" in {EVENING_PLACES[common]}."
+                )
+            else:
+                low, high = _amount(min(ratios.values())), _amount(max(ratios.values()))
+                spread = f"about {low}" if low == high else f"from {low} to {high}"
+                sentences.append(f"Its players per stream were close in every evening: {spread}.")
+        return sentences
+
+    def _top_language(self) -> str | None:
+        """The language most of its streamers in the 4 weeks streamed it in."""
+        languages = self.numbers.get("languages") or {}
+        played = [code for code, one in languages.items() if code in PAGE_LANGUAGES and one.get("streamers")]
+        if not played:
+            return None
+        return max(played, key=lambda code: (languages[code]["streamers"], -PAGE_LANGUAGES.index(code)))
+
+    def _search_href(self, window: str, language: str | None) -> str | None:
+        """The search for its streamers in a language who stream mostly in that evening, with every
+        other filter off, as the page's language links have."""
+        if language is None:
+            return None
+        return "/streamers?" + urlencode({
+            "game": self.game.host_game_id, "lang": language, "evening": window, "peak": "any", "streamsmin": 1,
+            "hoursmin": "any",
+        })
+
+
+
+def page_content(page: GamePage, now=None) -> dict:
     """The page the API serves for one GamePage row: a few indexed reads. Its past months come
-    whatever the last 4 weeks hold, as each month has its own totals-only rule."""
+    whatever the last 4 weeks hold, as each month has its own totals-only rule; its Steam section
+    whatever readings it has."""
     genres = sorted(page.game.genres.values_list("host_name", flat=True))
-    content = GamePageContent(page, baselines(), genres).payload()
+    steam = GameSteamContent(page.game, page.numbers or {}, now)
+    steam_section = steam.payload()
+    content = GamePageContent(page, baselines(), genres, steam=bool(steam_section)).payload()
+    newest = steam.newest_sentence()
+    if newest:
+        content["summary"]["paragraphs"].append(newest)
+    content["steam"] = steam_section
+    content["about"] = GameAboutContent(page.game, genres).payload()
+    if content["steam"] or content["about"]:
+        content["notes"]["items"].extend(_outside_notes(page.game, bool(content["steam"])))
     content["history"] = GameHistoryContent(page.game, content["name"]).payload()
     return content
+
+
+def _outside_notes(game, steam: bool) -> list[str]:
+    """The notes on what comes from outside Twitch: IGDB's facts, and the Steam readings."""
+    notes = [
+        "The facts about the game come from IGDB, and the Steam store numbers from its Steam store page in the US,"
+        " read about once a week."
+        if game.steam_app_id else "The facts about the game come from IGDB."
+    ]
+    if steam:
+        notes.append(
+            "Steam players are read three times a day, at about 03:00, 11:00 and 19:00 UTC: the middle of the evening"
+            " in the Americas, in Asia & Oceania and in Europe & Africa. Twitch streams and viewers are those live at"
+            f" the same moment in the {len(LANGUAGE_NAMES)} broadcast languages the site collects: {names_of(LANGUAGE_NAMES)}."
+        )
+    return notes

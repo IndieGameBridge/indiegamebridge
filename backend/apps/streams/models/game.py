@@ -1,3 +1,4 @@
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 
 
@@ -64,6 +65,51 @@ class Game(models.Model):
         default=Category.NEW,
         choices=Category.choices,
         help_text="Current status of the game entry. 'New' on insertion, and either 'Is Game' or 'Is non-Game' on data enrichment."
+    )
+
+    # The facts the game pages show about the game itself, from IGDB. enrich_igdb_games reads
+    # them with the rest and reads them again once they're FACTS_MAX_AGE old, since a game can
+    # come to Steam or to a new platform after its release.
+
+    developers = ArrayField(
+        models.CharField(max_length=255),
+        blank=True,
+        default=list,
+        help_text="The companies IGDB credits as its developers, in the order they were added to it.",
+    )
+
+    publishers = ArrayField(
+        models.CharField(max_length=255),
+        blank=True,
+        default=list,
+        help_text="The companies IGDB credits as its publishers, in the order they were added to it.",
+    )
+
+    platforms = ArrayField(
+        models.CharField(max_length=64),
+        blank=True,
+        default=list,
+        help_text="The platforms it came out on, by IGDB's names, alphabetically.",
+    )
+
+    steam_app_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Its app on Steam, from the store page IGDB links it to; empty when IGDB links none."
+            " The Steam readings ask Steam about this app.",
+    )
+
+    website_url = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        help_text="Its official website, as IGDB lists it; empty when it lists none.",
+    )
+
+    facts_read_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the facts above were last read from IGDB; empty until they first are.",
     )
 
     class Meta:

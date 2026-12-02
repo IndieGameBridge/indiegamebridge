@@ -104,7 +104,10 @@ def job_graphs(days, job="", now=None):
     jobs = known_jobs()
     chosen = next((one for one in jobs if one.name == job), None)
     context = {
-        "page_links": [{"label": "Busy time", "href": reverse("admin:jobs_jobrun_busy_time")}],
+        "page_links": [
+            {"label": "Busy time", "href": reverse("admin:jobs_jobrun_busy_time")},
+            {"label": "Steam calls", "href": reverse("admin:jobs_jobrun_steam_calls")},
+        ],
         "select": {
             "name": "job",
             "label": "Job",

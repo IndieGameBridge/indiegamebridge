@@ -9,7 +9,8 @@ from apps.jobs.busy_time import busy_time
 from apps.jobs.cron import JOBS_BY_NAME
 from apps.jobs.graphs import job_graphs
 from apps.jobs.models import JobRun
-from core.utils.admin_charts import GraphsAdminMixin
+from apps.jobs.steam_calls import steam_calls
+from core.utils.admin_charts import GraphsAdminMixin, window_days, window_links
 from core.utils.admin_export import CsvExportAdminMixin, last_line, seconds, utc_minute
 
 
@@ -78,6 +79,7 @@ class JobRunAdmin(CsvExportAdminMixin, GraphsAdminMixin, admin.ModelAdmin):
         # Ahead of the ModelAdmin's own, whose <object_id>/ would take it for an id.
         return [
             path("busy-time/", self.admin_site.admin_view(self.busy_time_view), name="jobs_jobrun_busy_time"),
+            path("steam-calls/", self.admin_site.admin_view(self.steam_calls_view), name="jobs_jobrun_steam_calls"),
             *super().get_urls(),
         ]
 
@@ -85,6 +87,16 @@ class JobRunAdmin(CsvExportAdminMixin, GraphsAdminMixin, admin.ModelAdmin):
         if not self.has_view_permission(request):
             raise PermissionDenied
         return self.chart_page(request, "Busy time", busy_time(request.GET.get("offset")))
+
+    def steam_calls_view(self, request):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        days = window_days(request.GET.get("days"))
+        return self.chart_page(request, "Steam calls", {
+            "days": days,
+            "windows": window_links(request, days),
+            **steam_calls(days),
+        })
 
 
 def _counts_in_order(run) -> list[tuple[str, int]]:

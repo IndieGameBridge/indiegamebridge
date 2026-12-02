@@ -2,24 +2,28 @@ import logging
 
 from django.core.management.base import CommandError
 from django.db import connection, transaction
+from django.utils import timezone
 
 from core.utils.igdb_api_client import IgdbApiClient, release_date_of
+from apps.fetch.igdb_facts import FACT_FIELDS, IGDB_BATCH_SIZE, due_for_facts, read_facts, set_facts
 from apps.jobs.recording import RecordedCommand
 from apps.streams.models import Game, GameGenre
 
 logger = logging.getLogger(__name__)
 
-# IGDB caps `where id = (...)` lists at 500 entries per request.
-_IGDB_BATCH_SIZE = 500
+# At most this many games' facts are read again in one run, a few requests: an hourly run
+# keeps every game's facts younger than FACTS_MAX_AGE with room to spare.
+FACTS_REFRESH_LIMIT = 1000
 
 
 class Command(RecordedCommand):
     help = (
-        "Enriches `isgame` Game rows with IGDB metadata (summary, url, release date, genres)."
+        "Enriches `isgame` Game rows with IGDB metadata (summary, url, release date, genres, and the"
+        " facts the game pages show: developers, publishers, platforms, Steam app and official site)."
         " A Game is treated as unenriched if its `genres` M2M is empty AND it"
         " has been categorized as `isgame` by the categorize_games command."
         " IGDB lookup uses the `igdb_game_id` field, which Helix populated"
-        " during categorization."
+        " during categorization. Then it reads again the facts of games whose facts are 30 days old."
     )
 
     def add_arguments(self, parser):
@@ -44,11 +48,10 @@ class Command(RecordedCommand):
             unenriched_qs = unenriched_qs[:limit]
 
         unenriched = list(unenriched_qs)
-        if not unenriched:
+        if unenriched:
+            self.stdout.write(f"Enriching {len(unenriched)} games...")
+        else:
             self.stdout.write("No unenriched games to process.")
-            return
-
-        self.stdout.write(f"Enriching {len(unenriched)} games...")
 
         # Cache existing genres in process memory so per-game genre lookups
         # during enrichment hit the dict rather than the database.
@@ -57,14 +60,21 @@ class Command(RecordedCommand):
         try:
             with IgdbApiClient() as client:
                 processed = 0
-                for chunk in self._chunked(unenriched, _IGDB_BATCH_SIZE):
+                for chunk in self._chunked(unenriched, IGDB_BATCH_SIZE):
                     self._enrich_chunk(client, chunk, genres_by_host_id)
                     processed += len(chunk)
                     self.stdout.write(f"  ...processed {processed}/{len(unenriched)}")
+                if unenriched:
+                    self.stdout.write(self.style.SUCCESS(f"Enrichment finished. Processed: {processed}"))
+
+                now = timezone.now()
+                due = list(due_for_facts(now)[:FACTS_REFRESH_LIMIT])
+                facts_read, facts_missing = read_facts(client, due, now)
         except Exception as e:
             raise CommandError(f"Enrichment failed: {e}")
 
-        self.stdout.write(self.style.SUCCESS(f"Enrichment finished. Processed: {processed}"))
+        self.count(facts_read=facts_read, facts_missing=facts_missing)
+        self.stdout.write(f"Facts read again: {facts_read:,} games; {facts_missing:,} no longer on IGDB.")
 
     @staticmethod
     def _chunked(seq, n):
@@ -90,6 +100,7 @@ class Command(RecordedCommand):
         games_to_update = []
         through_links = []
         through_model = Game.genres.through
+        now = timezone.now()
 
         for game in chunk:
             payload = response_by_id.get(game.igdb_game_id)
@@ -103,6 +114,7 @@ class Command(RecordedCommand):
             game.host_summary = payload.get("summary") or ""
             game.host_url = (payload.get("url") or "")[:1024]
             game.release_date = release_date_of(payload)
+            set_facts(game, payload, now)
             games_to_update.append(game)
 
             for gid in payload.get("genres") or []:
@@ -115,7 +127,7 @@ class Command(RecordedCommand):
             if games_to_update:
                 Game.objects.bulk_update(
                     games_to_update,
-                    ["host_name", "host_summary", "host_url", "release_date"],
+                    ["host_name", "host_summary", "host_url", "release_date", *FACT_FIELDS],
                     batch_size=500,
                 )
             if through_links:

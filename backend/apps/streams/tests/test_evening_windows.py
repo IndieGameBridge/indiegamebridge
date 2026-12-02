@@ -5,7 +5,7 @@ from datetime import datetime, timezone as dt_timezone
 
 from django.test import SimpleTestCase
 
-from apps.streams.evening_windows import EVENING_WINDOW_CODES, main_window, seconds_by_window
+from apps.streams.evening_windows import EVENING_WINDOW_CODES, main_window, seconds_by_window, window_at
 from apps.streams.profile import StreamerProfileStreams
 
 HOUR = 3600
@@ -13,6 +13,19 @@ HOUR = 3600
 
 def utc(*moment):
     return datetime(*moment, tzinfo=dt_timezone.utc)
+
+
+class WindowAtTests(SimpleTestCase):
+    def test_the_steam_readings_fall_in_the_middle_of_each_evening(self):
+        self.assertEqual(
+            [window_at(utc(2026, 12, 2, hour, 5)).code for hour in (3, 11, 19)], ["americas", "asia", "europe"],
+        )
+
+    def test_a_boundary_starts_the_next_window(self):
+        self.assertEqual(
+            [window_at(utc(2026, 12, 2, *moment)).code for moment in ((6, 59, 59), (7,), (22, 59, 59), (23,))],
+            ["americas", "asia", "europe", "americas"],
+        )
 
 
 class SecondsByWindowTests(SimpleTestCase):
