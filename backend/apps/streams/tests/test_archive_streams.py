@@ -354,6 +354,11 @@ class DeleteTests(ArchiveTestCase):
 class GameHistoryTests(ArchiveTestCase):
     def setUp(self):
         super().setUp()
+        # Russian stands for a language collected before the pages offer it.
+        offered = tuple(code for code in game_history.PAGE_LANGUAGES if code != "ru")
+        patcher = mock.patch.object(game_history, "PAGE_LANGUAGES", offered)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.other_game = Game.objects.create(host_game_id=44, host_name="Game 44", category=Game.Category.ISGAME)
         Game.objects.create(host_game_id=509658, host_name="Just Chatting", category=Game.Category.ISNONGAME)
         self.streamer_b = self._profile(2002, "streamerb")

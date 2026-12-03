@@ -5,17 +5,29 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { loadGameHours } from "../actions";
 import type { GameChartLabels, GameHoursResponse, GameLanguage } from "./types";
 
-// A colour per language, the same on every game's chart.
-const LANGUAGE_COLORS: Record<string, string> = {
-    en: "#0072B2",
-    fr: "#D55E00",
-    de: "#8C6BB1",
-    es: "#009E73",
-    pt: "#E69F00",
-    ja: "#CC79A7",
-    it: "#56B4E9",
-    zh: "#A5632E",
+type LineStyle = { color: string; dashed?: boolean };
+
+// A line per language, the same on every game's chart. Eight colours is as many as stay easy to
+// tell apart, so the five languages added last reuse five of them, dashed. Each shares its colour
+// with a language seldom big in the same games, and none takes English's blue or the two pale ones.
+const LANGUAGE_LINES: Record<string, LineStyle> = {
+    en: { color: "#0072B2" },
+    fr: { color: "#D55E00" },
+    de: { color: "#8C6BB1" },
+    es: { color: "#009E73" },
+    pt: { color: "#E69F00" },
+    ja: { color: "#CC79A7" },
+    it: { color: "#56B4E9" },
+    zh: { color: "#A5632E" },
+    ru: { color: "#A5632E", dashed: true },
+    pl: { color: "#CC79A7", dashed: true },
+    uk: { color: "#8C6BB1", dashed: true },
+    tr: { color: "#D55E00", dashed: true },
+    ko: { color: "#009E73", dashed: true },
 };
+// A language not listed above still gets a line.
+const OTHER_LINE: LineStyle = { color: "#6b7280", dashed: true };
+const lineOf = (code: string) => LANGUAGE_LINES[code] ?? OTHER_LINE;
 
 // One hour's width: every hour keeps its own label and number, so the chart is long and
 // scrolls sideways. It opens on the newest hour, on the left.
@@ -51,6 +63,16 @@ type Series = {
     // The oldest age the language has been collected for.
     oldestAge: number;
 };
+
+/** A short sample of a language's line, as the chart's legend: faded while the line is off. */
+function LineSample({ code, on = true }: { code: string; on?: boolean }) {
+    const line = lineOf(code);
+    return (
+        <svg aria-hidden="true" width={17} height={12} className="shrink-0" opacity={on ? 1 : 0.35}>
+            <line x1={1} x2={16} y1={6} y2={6} stroke={line.color} strokeWidth={3} strokeDasharray={line.dashed ? "3 3" : undefined} />
+        </svg>
+    );
+}
 
 function niceScale(max: number) {
     const rough = Math.max(max, 1) / 4;
@@ -137,7 +159,7 @@ function Drawing({ series, newest, windowHours, axis, yOf, ticks, labelRows, sho
                 );
             })}
             {series.map((one) => {
-                const color = LANGUAGE_COLORS[one.code];
+                const { color, dashed } = lineOf(one.code);
                 const shown = one.values.slice(0, one.oldestAge + 1);
                 return (
                     <g key={one.code}>
@@ -146,8 +168,9 @@ function Drawing({ series, newest, windowHours, axis, yOf, ticks, labelRows, sho
                             fill="none"
                             stroke={color}
                             strokeWidth={2}
+                            strokeDasharray={dashed ? "6 4" : undefined}
                             strokeLinejoin="round"
-                            strokeLinecap="round"
+                            strokeLinecap={dashed ? "butt" : "round"}
                         />
                         {single && shown.map((value, age) => (
                             <g key={age}>
@@ -277,19 +300,18 @@ export function GameHoursChart({ gameId, peak, languages, shown, onShownChange, 
         onShownChange(shown.includes(code) ? shown.filter((one) => one !== code) : [...shown, code]);
     }
 
-    // Tight, so the 9 buttons take 3 rows on a 390px phone and 4 on a 320px one.
+    // Tight, so the 14 buttons take 4 rows on a 390px phone and 5 on a 320px one.
     const buttonClass = (on: boolean) => `inline-flex items-center gap-1 py-0.5 px-1.5 rounded border text-xs cursor-pointer ${on
         ? "border-brand-blue bg-brand-blue/10 text-gray-900 hover:bg-brand-blue/20"
         : "border-gray-300 text-gray-500 hover:border-brand-blue"}`;
 
     return (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-y-3 pt-3 pb-6">
-            {/* Each language's button carries its line's colour, so the buttons are the chart's
-                legend too: a filled dot while its line is on, a ring while it's off. */}
+            {/* Each language's button carries a sample of its line, so the buttons are the chart's
+                legend too: the sample fades while its line is off. */}
             <div role="group" aria-label={labels.language} className="flex flex-row flex-wrap items-center gap-1.5">
                 {languages.map((one) => {
                     const on = shown.includes(one.code);
-                    const color = LANGUAGE_COLORS[one.code];
                     return (
                         <button
                             key={one.code}
@@ -298,13 +320,7 @@ export function GameHoursChart({ gameId, peak, languages, shown, onShownChange, 
                             className={buttonClass(on)}
                             onClick={() => toggleLanguage(one.code)}
                         >
-                            {color && (
-                                <i
-                                    aria-hidden="true"
-                                    className="inline-block size-3 shrink-0 rounded-full border-2"
-                                    style={{ borderColor: color, background: on ? color : undefined }}
-                                />
-                            )}
+                            <LineSample code={one.code} on={on} />
                             {one.label}
                         </button>
                     );
@@ -364,7 +380,7 @@ export function GameHoursChart({ gameId, peak, languages, shown, onShownChange, 
                                                     cx={xOf(cursor.age)}
                                                     cy={scale.yOf(one.values[cursor.age])}
                                                     r={4}
-                                                    fill={LANGUAGE_COLORS[one.code]}
+                                                    fill={lineOf(one.code).color}
                                                     stroke="#ffffff"
                                                     strokeWidth={2}
                                                 />
@@ -395,7 +411,10 @@ export function GameHoursChart({ gameId, peak, languages, shown, onShownChange, 
                                 )}
                                 {tip.rows.map((row) => (
                                     <div key={row.code} className="flex flex-row justify-between gap-3 tabular-nums">
-                                        <span>{row.label}</span>
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <LineSample code={row.code} />
+                                            {row.label}
+                                        </span>
                                         <span>{formatCount(row.value)}</span>
                                     </div>
                                 ))}

@@ -222,7 +222,7 @@ class RebuildGameStatsTests(GameStatsTestCase):
 
     def test_a_language_the_pages_dont_offer_is_left_out(self):
         game = self._game()
-        self._stream({game: [0]}, language="ko")
+        self._stream({game: [0]}, language="nl")
 
         self._rebuild()
 

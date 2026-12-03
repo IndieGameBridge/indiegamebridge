@@ -64,25 +64,39 @@ class GenreTrendsPageTests(TestCase):
         self.assertEqual(japanese["seo_title"], "Twitch Game Genre Trends in Japanese | IndieGameBridge")
 
     def test_a_language_collected_for_less_than_4_weeks_says_so(self):
-        content = self._content(date(2026, 11, 3))
+        content = self._content(date(2026, 11, 22))
         notes = {page["code"]: page["note"] for page in content["language_pages"]}
 
         self.assertEqual(
             notes["ja"],
-            "Japanese streams have been collected since 2 November 2026, so these numbers cover 1 day so far,"
+            "Japanese streams have been collected since 2 November 2026, so these numbers cover 20 days so far,"
+            " not 4 weeks.",
+        )
+        self.assertEqual(
+            notes["ru"],
+            "Russian streams have been collected since 21 November 2026, so these numbers cover 1 day so far,"
             " not 4 weeks.",
         )
         self.assertIsNone(notes["en"])
         self.assertEqual(
             content["note"],
             "Portuguese, Japanese, Italian and Chinese streams have been collected since 2 November 2026, so"
-            " their part of these numbers covers 1 day so far, not 4 weeks.",
+            " their part of these numbers covers 20 days so far, not 4 weeks. Russian, Polish, Ukrainian, Turkish"
+            " and Korean streams have been collected since 21 November 2026, so their part of these numbers"
+            " covers 1 day so far, not 4 weeks.",
         )
 
-    def test_the_notes_go_once_the_4_weeks_have_filled(self):
-        self.assertIn("27 days", self._content(date(2026, 11, 29))["note"])
+    def test_a_language_not_collected_yet_has_no_note(self):
+        content = self._content(date(2026, 11, 3))
+        notes = {page["code"]: page["note"] for page in content["language_pages"]}
 
-        content = self._content(date(2026, 11, 30))
+        self.assertIsNone(notes["ru"])
+        self.assertNotIn("Russian", content["note"])
+
+    def test_the_notes_go_once_the_4_weeks_have_filled(self):
+        self.assertIn("27 days", self._content(date(2026, 12, 18))["note"])
+
+        content = self._content(date(2026, 12, 19))
         self.assertIsNone(content["note"])
         self.assertTrue(all(page["note"] is None for page in content["language_pages"]))
 

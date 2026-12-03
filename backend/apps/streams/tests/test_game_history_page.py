@@ -172,6 +172,7 @@ class GameHistoryContentTests(TestCase):
         self._row(MONTHS[0], 10)
 
         self.assertEqual(self._history()["notes"][0], (
-            "Counted from 4 May 2026 in English, French and German; from 16 August 2026 in Spanish; and from"
-            " 2 November 2026 in Portuguese, Japanese, Italian and Chinese."
+            "Counted from 4 May 2026 in English, French and German; from 16 August 2026 in Spanish; from"
+            " 2 November 2026 in Portuguese, Japanese, Italian and Chinese; and from 21 November 2026 in Russian,"
+            " Polish, Ukrainian, Turkish and Korean."
         ))

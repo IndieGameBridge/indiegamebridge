@@ -6,7 +6,7 @@ Indie developers struggle to find the right small streamers to pitch their games
 
 ## Status
 
-Live in production. A single VPS polls Twitch around the clock in thirteen languages and keeps millions of streamers' activity searchable. The pages show eight of them (English, French, German, Spanish, Portuguese, Japanese, Italian and Chinese); Russian, Polish, Ukrainian, Turkish and Korean are collected before the pages show them. The web frontend runs on Cloudflare Workers.
+Live in production. A single VPS polls Twitch around the clock in thirteen languages and keeps millions of streamers' activity searchable: English, French, German, Spanish, Portuguese, Japanese, Italian, Chinese, Russian, Polish, Ukrainian, Turkish and Korean. The web frontend runs on Cloudflare Workers.
 
 A possible next step is AI-curated streamer lists, built on the personal lists feature: see [docs/ai-curated-lists.md](docs/ai-curated-lists.md).
 

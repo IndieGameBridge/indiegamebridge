@@ -26,7 +26,7 @@ LANGUAGE_NAMES = {
 # and chart. A language added to LANGUAGE_NAMES stays out of here until it has been
 # collected long enough to show; till then its streams are collected and its stats
 # built, but no page lists it.
-PAGE_LANGUAGES = ("en", "fr", "de", "es", "pt", "ja", "it", "zh")
+PAGE_LANGUAGES = ("en", "fr", "de", "es", "pt", "ja", "it", "zh", "ru", "pl", "uk", "tr", "ko")
 
 # Stands for the page languages added up, where a language is expected.
 ALL_LANGUAGES = "all"
@@ -53,10 +53,10 @@ COLLECTED_SINCE = {
 
 def collected_since(code: str, today: date, window_days: int) -> date | None:
     """When collecting began for a language whose window of `window_days` hasn't
-    filled yet by `today`; None once it has, and for the languages collected from the
-    start."""
+    filled yet by `today`; None once it has, before it began, and for the languages
+    collected from the start."""
     since = COLLECTED_SINCE.get(code)
-    return since if since is not None and (today - since).days < window_days else None
+    return since if since is not None and 0 <= (today - since).days < window_days else None
 
 
 def names_of(codes) -> str:
