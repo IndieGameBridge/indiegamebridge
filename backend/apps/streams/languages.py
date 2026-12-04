@@ -1,6 +1,7 @@
 """The broadcast languages IndieGameBridge collects from Twitch, and the ones its pages
 offer."""
 
+from calendar import monthrange
 from datetime import date
 
 # Every language fetch_twitch_streams collects, by ISO 639-1 code - the code Twitch
@@ -69,3 +70,12 @@ def names_of(codes) -> str:
 def day_month_year(day: date) -> str:
     """A date as pages write it: "2 November 2026"."""
     return f"{day.day} {day:%B %Y}"
+
+
+def month_label(month: date, counted_from: date | None = None) -> str:
+    """A month as tables write it, "Oct 2026"; in the month counting began in, after its 1st,
+    with the days counted, as in "16–31 Aug 2026"."""
+    label = f"{month:%b %Y}"
+    if counted_from and (counted_from.year, counted_from.month) == (month.year, month.month) and counted_from.day > 1:
+        return f"{counted_from.day}–{monthrange(month.year, month.month)[1]} {label}"
+    return label

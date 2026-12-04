@@ -8,9 +8,10 @@ from .genre_stats import GenreStats
 from .game_stats import GameStats
 from .game_page import GamePage
 from .game_month_stats import GameMonthStats
+from .streamer_month_stats import StreamerMonthStats
 from .json_cache import JsonCache
 from .archived_month import ArchivedMonth
 from .steam import SteamReading, SteamStoreReading
 
 
-__all__ = ["Stream", "StreamerProfile", "StreamerProfileCache", "Game", "GameGenre", "StreamerSearchStats", "GenreStats", "GameStats", "GamePage", "GameMonthStats", "JsonCache", "ArchivedMonth", "SteamReading", "SteamStoreReading"]
+__all__ = ["Stream", "StreamerProfile", "StreamerProfileCache", "Game", "GameGenre", "StreamerSearchStats", "GenreStats", "GameStats", "GamePage", "GameMonthStats", "StreamerMonthStats", "JsonCache", "ArchivedMonth", "SteamReading", "SteamStoreReading"]

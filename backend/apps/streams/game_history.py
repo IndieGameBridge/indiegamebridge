@@ -17,8 +17,6 @@ row per (game, language, streamer) before the next is read. A month of about 6.5
 streams takes about 0.45 GB at its peak, most of it the month's 3 million such rows.
 """
 
-from contextlib import contextmanager
-
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -26,7 +24,7 @@ from django.core.management.base import CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.streams.archive import file_problem, files_dir
+from apps.streams.archive import file_problem, files_dir, lean_arrow
 from apps.streams.languages import ALL_LANGUAGES, LANGUAGE_NAMES, PAGE_LANGUAGES
 from apps.streams.models import Game, GameMonthStats, Stream
 
@@ -72,7 +70,7 @@ def count_month(archived_month) -> int:
     game_ids = [game_id for game_id, _ in games]
     host_ids = pa.array([host_id for _, host_id in games], pa.int64())
 
-    with _lean_arrow():
+    with lean_arrow():
         by_language, every = _count(path, host_ids)
 
     codes = list(LANGUAGE_NAMES)
@@ -102,21 +100,6 @@ def count_month(archived_month) -> int:
         archived_month.stats_languages = list(PAGE_LANGUAGES)
         archived_month.save(update_fields=["stats_computed_at", "stats_languages"])
     return written
-
-
-@contextmanager
-def _lean_arrow():
-    """One thread: with a thread per core, a month's count held three times the memory,
-    most of it freed but not handed back. manage.py picks the system allocator, for the
-    same reason."""
-    cpus, io_threads = pa.cpu_count(), pa.io_thread_count()
-    pa.set_cpu_count(1)
-    pa.set_io_thread_count(1)
-    try:
-        yield
-    finally:
-        pa.set_io_thread_count(io_threads)
-        pa.set_cpu_count(cpus)
 
 
 def _i64(values):

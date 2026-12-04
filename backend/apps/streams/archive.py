@@ -1,12 +1,13 @@
 """What the archive commands share: how long Postgres keeps streams, month boundaries,
-where the files live, the check of a file against its record, and the lock that keeps
-their runs apart."""
+where the files live, the check of a file against its record, the lock that keeps their
+runs apart, and the lean way of counting a file."""
 
 import hashlib
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
 
+import pyarrow as pa
 from django.conf import settings
 from django.db import connection
 
@@ -59,6 +60,21 @@ def file_problem(archived_month, path):
     if path.stat().st_size != archived_month.file_size or sha256_of(path) != archived_month.sha256:
         return f"{path} isn't the file its record describes - its size or SHA-256 differs"
     return None
+
+
+@contextmanager
+def lean_arrow():
+    """Arrow on one thread while a month's file is counted: with a thread per core, a month's
+    count held three times the memory, most of it freed but not handed back. manage.py picks
+    the system allocator, for the same reason."""
+    cpus, io_threads = pa.cpu_count(), pa.io_thread_count()
+    pa.set_cpu_count(1)
+    pa.set_io_thread_count(1)
+    try:
+        yield
+    finally:
+        pa.set_io_thread_count(io_threads)
+        pa.set_cpu_count(cpus)
 
 
 @contextmanager

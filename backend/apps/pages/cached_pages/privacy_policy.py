@@ -11,7 +11,7 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
             "description": f"How IndieGameBridge collects, uses, and protects your data.",
             "return_home": f"Return to Home Page",
             "contact_link_text": f"Contact page",
-            "last_updated": f"Last updated: December 2, 2026",
+            "last_updated": f"Last updated: December 4, 2026",
             "intro": f"This Privacy Policy explains what data IndieGameBridge collects, why we"
                 f" collect it, and the choices you have. IndieGameBridge helps indie game"
                 f" developers discover Twitch streamers by aggregating publicly available"
@@ -108,7 +108,10 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                     "heading": f"Data Retention",
                     "body": f"We retain collected stream data while it remains useful for the"
                         f" service. Each month's streams are copied to an archive file once the month"
-                        f" is over, and leave our database once they are five weeks old. When you opt out, the streams data tied to your Twitch ID is removed"
+                        f" is over, and leave our database once they are five weeks old. A summary of"
+                        f" each streamer's month (their streams, days and hours streamed, viewers, and"
+                        f" main games) stays in the database for their profile page. When you opt out,"
+                        f" the streams data tied to your Twitch ID, these summaries included, is removed"
                         f" from the database right away, though copies may persist in caches for up"
                         f" to an hour while they refresh. It is removed from the archive files within"
                         f" a week, and from backups of them when those are next replaced. Account"

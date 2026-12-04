@@ -7,7 +7,6 @@ A page compares its game with a baseline: indie games for a game IGDB lists in t
 every game for the rest.
 """
 
-from calendar import monthrange
 from datetime import date, timedelta
 from urllib.parse import urlencode
 
@@ -16,7 +15,9 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.streams.evening_windows import EVENING_WINDOW_CODES, EVENING_WINDOWS, window_at
-from apps.streams.languages import ALL_LANGUAGES, COLLECTED_SINCE, LANGUAGE_NAMES, PAGE_LANGUAGES, day_month_year, names_of
+from apps.streams.languages import (
+    ALL_LANGUAGES, COLLECTED_SINCE, LANGUAGE_NAMES, PAGE_LANGUAGES, day_month_year, month_label, names_of,
+)
 from apps.streams.models import ArchivedMonth, GameMonthStats, GamePage, JsonCache, SteamReading, SteamStoreReading
 from apps.streams.size_groups import PEAK_THRESHOLDS, SIZE_GROUPS
 
@@ -566,7 +567,7 @@ def _month_name(month) -> str:
 
 def _month_label(month) -> str:
     """A month as tables and bars write it: "Oct 2026"."""
-    return f"{month:%b %Y}"
+    return month_label(month)
 
 
 def _about_watched(hours: int) -> str:
@@ -657,9 +658,7 @@ class GameHistoryContent:
     def _label(month, start) -> str:
         """A month's label; in the month counting began, after its 1st, the days counted, as in
         "16–31 Aug 2026"."""
-        if start and (start.year, start.month) == (month.year, month.month) and start.day > 1:
-            return f"{start.day}–{monthrange(month.year, month.month)[1]} {_month_label(month)}"
-        return _month_label(month)
+        return month_label(month, start)
 
     def _came_out(self, month) -> bool:
         release = self.game.release_date

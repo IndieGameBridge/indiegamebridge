@@ -1,5 +1,5 @@
-"""Tests for archive_streams, the daily run: the month files, their game history, the
-deletes from Postgres, and the Monday opt-out cleanup."""
+"""Tests for archive_streams, the daily run: the month files, their game history and
+streamer months, the deletes from Postgres, and the Monday opt-out cleanup."""
 
 import contextlib
 import hashlib
@@ -15,10 +15,10 @@ from django.core.management.base import CommandError
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from apps.streams import archive, game_history
+from apps.streams import archive, game_history, streamer_history
 from apps.streams.archive import archive_lock, deletion_cutoff, month_start
 from apps.streams.management.commands import archive_streams
-from apps.streams.models import ArchivedMonth, Game, GameMonthStats, Stream, StreamerProfile
+from apps.streams.models import ArchivedMonth, Game, GameMonthStats, Stream, StreamerMonthStats, StreamerProfile
 from apps.users.views.opt_out import perform_opt_out_for_twitch_id
 
 UTC = dt_timezone.utc
@@ -110,7 +110,7 @@ class ArchiveTestCase(TestCase):
             host_stream_id=self.next_host_stream_id,
             status=status,
             language=fields.pop("language", "en"),
-            started_at=finished_at - timedelta(hours=2),
+            started_at=fields.pop("started_at", finished_at - timedelta(hours=2)),
             finished_at=finished_at,
             duration=fields.pop("duration", 7200),
             host_game_ids=fields.pop("host_game_ids", [33]),
@@ -474,3 +474,106 @@ class GameHistoryTests(ArchiveTestCase):
             self._run(DECEMBER_1 + timedelta(days=1), "--recount-history")
 
         self.assertEqual(self._stats()["all"], (2, 4, 11700, 100800, 12900))
+
+
+class StreamerMonthsTests(ArchiveTestCase):
+    def setUp(self):
+        super().setUp()
+        Game.objects.create(host_game_id=44, host_name="Game 44", category=Game.Category.ISGAME)
+        Game.objects.create(host_game_id=55, host_name="Game 55", category=Game.Category.ISGAME)
+        Game.objects.create(host_game_id=509658, host_name="Just Chatting", category=Game.Category.ISNONGAME)
+        self.streamer_b = self._profile(2002, "streamerb")
+
+    def _month(self, profile=None):
+        """(language, streams, days, seconds, average viewers, peak viewers, main games) of November."""
+        row = StreamerMonthStats.objects.filter(streamer_profile=profile or self.profile, month=at(1).date()).first()
+        return row and (row.language, row.streams, row.days, row.seconds, row.avg_viewers, row.peak_viewers, row.game_ids)
+
+    def _november(self):
+        # Started on 31 October, finished in November: a November stream, streamed on its 1st.
+        self._stream(at(1, hour=1), started_at=at(31, hour=23, month=10), avg_viewers=10, max_viewers=30,
+                     snapshots=[{"g": 33, "v": 10, "t": 1}, {"g": 33, "v": 30, "t": 2}])
+        # 2 hours in 3 snapshots: 80 minutes of Just Chatting, 40 of game 44.
+        self._stream(at(10), avg_viewers=20, max_viewers=25, host_game_ids=[509658, 44], snapshots=[
+            {"g": 509658, "v": 15, "t": 1}, {"g": 509658, "v": 20, "t": 2}, {"g": 44, "v": 25, "t": 3},
+        ])
+        # The same day again, so still 2 days streamed; an hour of game 55.
+        self._stream(at(10, hour=20), duration=3600, avg_viewers=6, max_viewers=8, host_game_ids=[55],
+                     snapshots=[{"g": 55, "v": 6, "t": 1}, {"g": 55, "v": 6, "t": 2}])
+        # Never approved: left out.
+        self._stream(at(12), status=Stream.Status.OFFLINE, avg_viewers=500, max_viewers=900)
+        # Mostly French, once in Russian.
+        for day, language, viewers in ((5, "fr", 3), (6, "ru", 4), (7, "fr", 5)):
+            self._stream(at(day), profile=self.streamer_b, language=language, duration=1800,
+                         avg_viewers=viewers, max_viewers=viewers + 1)
+
+    def test_counts_a_new_files_streamer_months(self):
+        self._november()
+
+        output = self._run(DECEMBER_1)
+
+        # Game 44's 40 minutes are the fourth longest, so not among the main games.
+        self.assertEqual(self._month(), ("en", 3, 2, 18000, 12, 30, [33, 509658, 55]))
+        self.assertEqual(self._month(self.streamer_b), ("fr", 3, 3, 5400, 4, 6, [33]))
+        self.assertIsNotNone(ArchivedMonth.objects.get().streamer_stats_computed_at)
+        self.assertIn("Counted 2026-11's streamer months: 2 rows", output)
+
+    def test_a_tie_between_languages_goes_to_the_one_listed_first(self):
+        self._stream(at(5), language="de")
+        self._stream(at(6), language="fr")
+
+        self._run(DECEMBER_1)
+
+        self.assertEqual(self._month()[0], "fr")
+
+    def test_a_month_already_counted_is_left_alone(self):
+        self._november()
+        self._run(DECEMBER_1)
+
+        with mock.patch.object(streamer_history, "count_month") as count:
+            self._run(DECEMBER_1 + timedelta(days=1))
+
+        count.assert_not_called()
+
+    def test_an_opt_out_takes_the_streamers_months_and_the_rewrite_counts_none_again(self):
+        self._november()
+        self._run(DECEMBER_1)
+
+        perform_opt_out_for_twitch_id(self.profile.host_user_id)
+
+        self.assertFalse(StreamerMonthStats.objects.filter(streamer_profile_id=self.profile.id).exists())
+        with mock.patch.object(streamer_history, "count_month") as count:
+            output = self._run(MONDAY)
+        self.assertIn("Rewrote 2026-11", output)
+        count.assert_not_called()
+        self.assertEqual(self._month(self.streamer_b), ("fr", 3, 3, 5400, 4, 6, [33]))
+
+    def test_a_recount_skips_the_streamers_who_opted_out_since_the_file_was_written(self):
+        self._november()
+        self._run(DECEMBER_1)
+        perform_opt_out_for_twitch_id(self.streamer_b.host_user_id)
+
+        # Before Monday's cleanup, the file still holds their streams.
+        output = self._run(DECEMBER_1 + timedelta(days=1), "--recount-history")
+
+        self.assertIn("Counted 2026-11's streamer months: 1 rows", output)
+        self.assertEqual(list(StreamerMonthStats.objects.values_list("streamer_profile_id", flat=True)), [self.profile.id])
+
+    def test_the_newest_month_is_counted_first(self):
+        self._stream(at(20, month=10))
+        self._stream(at(20))
+
+        output = self._run(DECEMBER_1)
+
+        self.assertLess(output.index("Counted 2026-11's streamer months"), output.index("Counted 2026-10's streamer months"))
+
+    def test_a_changed_file_is_not_counted(self):
+        self._november()
+        self._run(DECEMBER_1)
+        with open(self._file(), "ab") as file:
+            file.write(b"!")
+
+        with self.assertRaisesMessage(CommandError, "its streamer months were left as they were"):
+            streamer_history.count_month(ArchivedMonth.objects.get())
+
+        self.assertEqual(self._month(), ("en", 3, 2, 18000, 12, 30, [33, 509658, 55]))

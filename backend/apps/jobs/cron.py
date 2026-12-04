@@ -89,12 +89,14 @@ JOBS = (
         ("game_searches", "Game search records deleted"),
         ("streamer_lookups", "Streamer lookup records deleted"),
     )),
-    # Daily: the month files on the 1st, their game history, the deletes, and the opt-out
-    # cleanup on Mondays. remove_opted_out_from_archive runs that cleanup by hand only.
+    # Daily: the month files on the 1st, their game history and streamer months, the deletes,
+    # and the opt-out cleanup on Mondays. remove_opted_out_from_archive runs that cleanup by
+    # hand only.
     Job("archive_streams", timedelta(days=1), (
         ("months", "Months archived"),
         ("streams", "Streams archived"),
         ("history_months", "Months of game history counted"),
+        ("streamer_months", "Months of streamer months counted"),
         ("deleted", "Streams deleted from Postgres"),
         ("rewritten", "Files rewritten for opt-outs"),
         ("removed", "Streams removed for opt-outs"),

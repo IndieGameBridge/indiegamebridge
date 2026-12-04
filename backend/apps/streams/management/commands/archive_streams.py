@@ -7,6 +7,8 @@ Each run does what's due, in this order:
      and the month is recorded in ArchivedMonth. Its streams stay in Postgres for now.
   3. A month whose file is new, or was rewritten, or was counted for other page languages,
      has its game history counted from the file into GameMonthStats (apps.streams.game_history).
+     A month never counted for the streamers' profiles has their months counted from the file
+     into StreamerMonthStats (apps.streams.streamer_history), the newest month first.
   4. The streams that finished more than KEEP_DAYS ago are deleted from Postgres, a day at a
      time, taking the ids from their month's file, so no stream leaves Postgres without being
      in a file. Once a month's last day is out, Postgres is checked for streams of the month
@@ -32,6 +34,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.jobs.recording import RecordedCommand
+from apps.streams import streamer_history
 from apps.streams.archive import (
     KEEP_DAYS,
     archive_lock,
@@ -134,7 +137,8 @@ class _MonthFile:
 class Command(RecordedCommand):
     help = (
         "Keep the stream archive up to date, once a day: on Mondays, remove opted-out streamers from the"
-        " month files; once a month is over, write its streams to a Parquet file and count its game history;"
+        " month files; once a month is over, write its streams to a Parquet file and count its game history"
+        " and its streamers' months;"
         f" and delete from Postgres the streams that finished more than {KEEP_DAYS} days ago, by the ids in"
         " their month's file."
     )
@@ -150,7 +154,8 @@ class Command(RecordedCommand):
         parser.add_argument(
             "--recount-history",
             action="store_true",
-            help="Count every archived month's game history again, as after a change to how it's counted.",
+            help="Count every archived month's game history and streamer months again, as after a change to how"
+                " they're counted.",
         )
 
     def handle(self, *args, **options):
@@ -165,6 +170,7 @@ class Command(RecordedCommand):
                 self.count(rewritten=rewritten, removed=removed)
             self._archive(now)
             self._count_history(options["recount_history"])
+            self._count_streamer_months(options["recount_history"])
             self._delete(now, options["max_streams"])
             self.stdout.write(f"Done in {timedelta(seconds=round(time.monotonic() - started))}.")
 
@@ -280,7 +286,7 @@ class Command(RecordedCommand):
             f" {archived_month.file_size / 1024 ** 2:,.1f} MB -> {month_file.path}"
         )
 
-    # -- 3. The game history --------------------------------------------------------------
+    # -- 3. The game history and the streamer months ---------------------------------------
 
     def _count_history(self, recount):
         """Count the game history of each month whose file has changed since, or that was
@@ -293,6 +299,21 @@ class Command(RecordedCommand):
             self.count(history_months=1)
             self.stdout.write(
                 f"Counted {archived_month.month:%Y-%m}'s game history: {rows:,} rows,"
+                f" in {timedelta(seconds=round(time.monotonic() - started))}."
+            )
+
+    def _count_streamer_months(self, recount):
+        """Count the streamer months of each month never counted, the newest first, so the
+        profiles show the latest month first while a long catch-up is still going; or of every
+        month, with --recount-history."""
+        for archived_month in ArchivedMonth.objects.order_by("-month"):
+            if not (recount or streamer_history.needs_counting(archived_month)):
+                continue
+            started = time.monotonic()
+            rows = streamer_history.count_month(archived_month)
+            self.count(streamer_months=1)
+            self.stdout.write(
+                f"Counted {archived_month.month:%Y-%m}'s streamer months: {rows:,} rows,"
                 f" in {timedelta(seconds=round(time.monotonic() - started))}."
             )
 

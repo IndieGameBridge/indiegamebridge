@@ -54,6 +54,9 @@ class CachedPageContentView(APIView):
             payload = StreamerProfileStreams(streamer_profile).results() if streamer_profile else {"streams": [], "stats": None}
             page.content["streams"] = payload["streams"]
             page.content["stats"] = payload["stats"]
+            # Absent from profile-cache entries written before the months were added; those drop
+            # out within the hour.
+            page.content["months"] = payload.get("months", [])
             # What the page's "Add to list" sends; None when there's no such streamer.
             page.content["profile_id"] = streamer_profile.id if streamer_profile else None
 

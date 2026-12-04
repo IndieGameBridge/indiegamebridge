@@ -12,8 +12,8 @@ class ArchivedMonth(models.Model):
     opt-out cleanup rewrites it without the streamers who opt out.
 
     The month stays in Postgres after its file is written; archive_streams deletes its
-    streams a day at a time as they pass KEEP_DAYS, and counts its game history from
-    the file into GameMonthStats.
+    streams a day at a time as they pass KEEP_DAYS, and counts its game history and its
+    streamers' months from the file into GameMonthStats and StreamerMonthStats.
     """
 
     month = models.DateField(
@@ -85,6 +85,13 @@ class ArchivedMonth(models.Model):
         blank=True,
         help_text="The page languages the game history's totals added up when it was counted. When the pages"
             " offer others, the month is counted again.",
+    )
+
+    streamer_stats_computed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the month's streamer months (StreamerMonthStats) were counted from the file; empty until they"
+            " are. A rewrite for opt-outs leaves them be: an opt-out deletes the streamer's rows with their profile.",
     )
 
     class Meta:

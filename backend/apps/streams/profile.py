@@ -5,8 +5,8 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 
 from apps.streams.evening_windows import EVENING_WINDOWS, seconds_by_window
-from apps.streams.languages import LANGUAGE_NAMES
-from apps.streams.models import Game, Stream, StreamerProfile, StreamerProfileCache
+from apps.streams.languages import COLLECTED_SINCE, LANGUAGE_NAMES, month_label
+from apps.streams.models import ArchivedMonth, Game, Stream, StreamerMonthStats, StreamerProfile, StreamerProfileCache
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +21,8 @@ STREAMER_PROFILE_DAILY_DAYS = STREAMER_PROFILE_RECENT_WINDOW.days
 
 
 class StreamerProfileStreams:
-    """Per-streamer cached profile payload: recent streams list + aggregate stats.
+    """Per-streamer cached profile payload: recent streams list + aggregate stats, and the
+    past months counted from the archive files.
 
     Wraps StreamerProfileCache with TTL-on-read semantics.
     Each streamer's payload is computed on miss/stale and reused for an hour;
@@ -134,6 +135,40 @@ class StreamerProfileStreams:
                 "daily": daily,
                 "windows": self._build_windows(recent_rows),
             },
+            "months": self._build_months(),
+        }
+
+    def _build_months(self) -> list[dict]:
+        """The streamer's past months, newest first: every month counted from the archive files
+        since the first one they streamed in, a month without streams as zeros."""
+        rows = {row.month: row for row in StreamerMonthStats.objects.filter(streamer_profile_id=self.profile.id)}
+        if not rows:
+            return []
+        months = ArchivedMonth.objects.filter(
+            streamer_stats_computed_at__isnull=False, month__gte=min(rows),
+        ).order_by("-month").values_list("month", flat=True)
+        names = dict(
+            Game.objects.filter(host_game_id__in={game_id for row in rows.values() for game_id in row.game_ids})
+            .values_list("host_game_id", "host_name")
+        )
+        return [self._month_row(month, rows.get(month), names) for month in months]
+
+    @staticmethod
+    def _month_row(month, row, names) -> dict:
+        """A month's label and cells, the cells in the order of the page's columns after Month."""
+        if row is None:
+            return {"month": month_label(month), "cells": ["0", "0", "0", "0", "0", "None"]}
+        return {
+            # The month counting began in for the streamer's language shows the days it covers.
+            "month": month_label(month, COLLECTED_SINCE.get(row.language)),
+            "cells": [
+                f"{row.streams:,}",
+                f"{row.days:,}",
+                f"{row.seconds / 3600:,.1f}",
+                f"{row.avg_viewers:,}",
+                f"{row.peak_viewers:,}",
+                ", ".join(names.get(game_id) or "N/A" for game_id in row.game_ids) if row.game_ids else "N/A",
+            ],
         }
 
     @staticmethod

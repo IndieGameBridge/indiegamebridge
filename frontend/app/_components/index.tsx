@@ -18,6 +18,7 @@ export * from "./GroupedBarChart";
 export * from "./StreamerGenreChart";
 export * from "./StreamerGameChart";
 export * from "./StreamerWindowsChart";
+export * from "./MonthTable";
 export * from "./IndieGameBridgeMark";
 export * from "./PageHeader";
 export * from "./PageFooter";

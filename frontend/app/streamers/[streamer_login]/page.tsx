@@ -8,6 +8,8 @@ import { formatStreamTime } from "../../_lib/format";
 import {
     AddToList,
     AddToListLabels,
+    MonthTable,
+    MonthTableContent,
     PageHeader,
     PageFooter,
     PageFooterContent,
@@ -32,6 +34,13 @@ type StreamerProfilePageContent = {
     // null when no streamer has this login.
     profile_id: number | null;
     add_to_list: AddToListLabels;
+    // The past months' texts; absent until the cached page text is rebuilt.
+    months_title?: string;
+    months_caption?: string;
+    months_columns?: MonthTableContent["columns"];
+    months_notes?: string[];
+    // The streamer's past months, newest first; empty before their first counted month.
+    months?: MonthTableContent["rows"];
     stats_title: string;
     streams_title: string;
     // Absent until the cached page text is rebuilt; then an empty list shows nothing.
@@ -86,6 +95,9 @@ export default async function StreamerProfilePage({ params }: { params: Promise<
     }
 
     const twitchUrl = "https://www.twitch.tv/";
+    const months = content.months ?? [];
+    const monthColumns = content.months_columns;
+    const showMonths = months.length > 0 && !!content.months_title && !!monthColumns;
 
     return (
         <Fragment>
@@ -132,6 +144,22 @@ export default async function StreamerProfilePage({ params }: { params: Promise<
                         </div>
                     </div>
                 </section>
+
+                {/* Past months */}
+                {showMonths && monthColumns && (
+                    <section className="px-6 border-t border-t-gray-400">
+                        <div className="max-w-[1000] mx-auto mb-24 pt-24">
+                            <div className="text-2xl font-bold mb-2">{content.months_title}</div>
+                            <p className="text-sm text-gray-600 mb-8">{content.months_caption}</p>
+                            <MonthTable table={{ columns: monthColumns, rows: months }} caption={content.months_title ?? ""} />
+                            {content.months_notes && content.months_notes.length > 0 && (
+                                <ul className="list-disc pl-5 mt-6 text-sm text-gray-700 flex flex-col gap-1.5">
+                                    {content.months_notes.map((note) => <li key={note}>{note}</li>)}
+                                </ul>
+                            )}
+                        </div>
+                    </section>
+                )}
 
                 {/* Streams */}
                 <section className="px-6 border-t border-t-gray-400">

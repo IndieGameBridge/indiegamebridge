@@ -140,8 +140,9 @@ class StreamersPageBuilder(BaseCachedPageBuilder):
                     },
                     {
                         "title": "Open a profile.",
-                        "text": "It shows a streamer's numbers, a day-by-day activity chart and their recent streams"
-                            " with the games played in them, and it links to their Twitch channel.",
+                        "text": "It shows a streamer's numbers for the last 4 weeks and for each past month, a"
+                            " day-by-day activity chart and their recent streams with the games played in them, and"
+                            " it links to their Twitch channel.",
                     },
                     {
                         "title": "Save who you like.",

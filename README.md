@@ -13,7 +13,7 @@ A possible next step is AI-curated streamer lists, built on the personal lists f
 ## What it offers
 
 - **Streamer search** (signed in; logged-out visitors get a public page about it, with a sample of real results): filter by language, by peak and average viewers, and by streams and hours streamed over the last four weeks, plus up to three game genres that narrow each other, and by the part of the day a streamer goes live in. The day splits into three 8-hour parts named after where it's evening then (Americas 23:00–07:00, Europe & Africa 15:00–23:00, Asia & Oceania 07:00–15:00 UTC), and a streamer counts under the part that held most of their time: it says when they stream, not where they live. A game page's links narrow it to the streamers who played that game. Up to 10,000 results, 50 to a page. Each result shows a strip of the last 28 days with the weekends marked, so regular streamers stand out from those who stopped.
-- **Streamer profiles** (signed in): the last four weeks' numbers, a day-by-day activity chart, the share of their streaming time in each part of the day, and the last four weeks' streams with the games played in them. The Home page finds one by Twitch login or channel link, and the account menu opens a signed-in streamer's own. A logged-out visitor who follows a link to a profile logs in with Twitch first, then lands on it.
+- **Streamer profiles** (signed in): the last four weeks' numbers, a day-by-day activity chart and the share of their streaming time in each part of the day; then a table of their past months, counted from the archive files: the streams, days streamed, hours, average and peak viewers and main games of each month; and the last four weeks' streams with the games played in them. The Home page finds one by Twitch login or channel link, and the account menu opens a signed-in streamer's own. A logged-out visitor who follows a link to a profile logs in with Twitch first, then lands on it.
 - **Personal lists:** save a search as a list or build one by hand, add streamers one at a time or a search's whole result set, and keep a private note on each streamer. The dashboard shows the lists as cards.
 - **Exports:** any list or set of search results as an Excel, CSV or JSON file, with each streamer's days streamed in the last 28 days and their dates.
 - **Genre Trends** (public): Twitch's game genres compared by streams, streamers and hours streamed over the last four weeks, as a market reference for developers. An overview adds up every language, and each language has a page of its own, which says in a few sentences built from its numbers which genres it favours compared with the other languages, and where Indie stands.
@@ -42,7 +42,7 @@ The system has two halves: scheduled management commands that **collect and shap
 | `refresh_distribution` | every 6 hours | Recomputes the home page's chart of streamers by peak viewers from the search table, right after `rebuild_search_stats` rewrites it. |
 | `update_cached_pages` | hourly | Pre-renders the pages' payloads. Home and Streamers hold real streamers and games, so the hourly run keeps their numbers fresh and takes an opted-out streamer off them within the hour. |
 | `delete_expired_personal_data` | daily | Deletes the sign-in, search, lookup and export records and the contact messages older than 12 months. |
-| `archive_streams` | daily | Keeps the stream archive: on the 1st, writes the month that just ended to a Parquet file and counts its game history from it; every day, deletes from Postgres the streams older than 5 weeks, by the ids in their month's file; on Mondays, rewrites the files that still hold streamers who opted out. `remove_opted_out_from_archive` runs that cleanup by hand. |
+| `archive_streams` | daily | Keeps the stream archive: on the 1st, writes the month that just ended to a Parquet file and counts its game history and each streamer's month from it; every day, deletes from Postgres the streams older than 5 weeks, by the ids in their month's file; on Mondays, rewrites the files that still hold streamers who opted out. `remove_opted_out_from_archive` runs that cleanup by hand. |
 
 The two Steam jobs count every call they make and stop once the calls of the last 24 hours, theirs together, reach 80,000, below the 100,000 a day that Valve's Steam Web API terms allow.
 
@@ -56,13 +56,14 @@ Search never scans the streams table, which holds tens of millions of rows. A re
 - The game pages read `GamePage`, one row per page, rebuilt every 6 hours: the page's numbers, and its address, stored when the page is made so it never changes. A game nobody streams any more keeps its row at zero, so its page stays. The sizes and languages the pages compare with, for indie games and for every game, are kept beside them in `JsonCache`.
 - Their Steam section reads `SteamReading`, one row per game and reading: its Steam players and, at the same moment, its Twitch streams and viewers in all 13 collected languages. Their About section reads the facts kept on each game and its newest `SteamStoreReading`, one row per game and week.
 - Their month by month history reads `GameMonthStats`: one row per game, month and language, plus one adding up the page languages. Each month is counted once, from its archive file, so a past month never costs a read of the streams table.
+- The profiles' past months read `StreamerMonthStats`: one row per streamer and month, counted once from the month's archive file. An opt-out deletes a streamer's rows with their profile, so a file rewritten for opt-outs needn't be counted again.
 - Streamer sizes are one set of groups by peak viewers (`apps/streams/size_groups.py`), shared by the home page's chart, the streamer search, the Games pages and the game pages.
 - Public page payloads are pre-rendered into `CachedPage` and served as stored. The home page shows a block per feature, each with a small sample of real data, and headline counts read from the search table.
 - A streamer's profile is computed on its first view and cached for an hour.
 
 ### Stream archive
 
-Postgres keeps the streams of the last five weeks: the four the pages and the search read, and one more as a margin. On the 1st, the month that just ended is written to a zstd-compressed Parquet file, the file's stream count, id range and SHA-256 are recorded in the admin, and the month's game history is counted from it, once. Every day, the streams that passed five weeks are deleted from Postgres in short batches, taking only ids listed in their month's file, so no stream leaves the database without being in a file. Streamers who opt out are removed from the files within a week, and a rewritten month's history is counted again.
+Postgres keeps the streams of the last five weeks: the four the pages and the search read, and one more as a margin. On the 1st, the month that just ended is written to a zstd-compressed Parquet file, the file's stream count, id range and SHA-256 are recorded in the admin, and the month's game history and each streamer's numbers for the month are counted from it, once. Every day, the streams that passed five weeks are deleted from Postgres in short batches, taking only ids listed in their month's file, so no stream leaves the database without being in a file. Streamers who opt out are removed from the files within a week, and a rewritten month's history is counted again.
 
 The files can be queried as they are, with DuckDB for example:
 
@@ -103,7 +104,7 @@ The pages are home, Genre Trends, Games, the game pages (`/game/<name>`), stream
 
 ## Tech stack
 
-- **Backend:** Python, Django 6, Django REST Framework, PostgreSQL, Redis and Gunicorn. PyArrow writes the Parquet archive and counts the game history from it, XlsxWriter the Excel exports, and HTTPX makes the Twitch, IGDB and Steam calls.
+- **Backend:** Python, Django 6, Django REST Framework, PostgreSQL, Redis and Gunicorn. PyArrow writes the Parquet archive and counts the game history and the profiles' past months from it, XlsxWriter the Excel exports, and HTTPX makes the Twitch, IGDB and Steam calls.
 - **Auth:** django-allauth (Twitch) and djangorestframework-simplejwt.
 - **Frontend:** Next.js 16, React 19, TypeScript, Tailwind CSS 4, and OpenNext on Cloudflare Workers.
 - **Data sources:** the [Twitch Helix API](https://dev.twitch.tv/docs/api/reference/), the [IGDB API](https://api-docs.igdb.com/), and Steam: the [Steam Web API](https://steamcommunity.com/dev) for player counts, and the store's app details for prices and reviews.
