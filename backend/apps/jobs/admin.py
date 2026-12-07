@@ -1,15 +1,20 @@
 from datetime import timedelta
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
-from django.urls import path
+from django.http import HttpResponseNotAllowed
+from django.shortcuts import redirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.html import format_html
 
 from apps.jobs.busy_time import busy_time
 from apps.jobs.cron import JOBS_BY_NAME
 from apps.jobs.graphs import job_graphs
-from apps.jobs.models import JobRun
+from apps.jobs.models import DismissedAdvisory, JobRun, UpdateCheck
 from apps.jobs.steam_calls import steam_calls
+from apps.jobs.updates_page import check_running, start_check, started_from, started_param, updates_page
 from core.utils.admin_charts import GraphsAdminMixin, window_days, window_links
 from core.utils.admin_export import CsvExportAdminMixin, last_line, seconds, utc_minute
 
@@ -97,6 +102,91 @@ class JobRunAdmin(CsvExportAdminMixin, GraphsAdminMixin, admin.ModelAdmin):
             "windows": window_links(request, days),
             **steam_calls(days),
         })
+
+
+@admin.register(UpdateCheck)
+class UpdateCheckAdmin(admin.ModelAdmin):
+    """The Updates page: what the newest update check found, by priority, with a button that
+    checks again and a "Doesn't apply" mark for each advisory. The older checks are kept only
+    to date each finding, so the page shows the newest instead of a list of them."""
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_urls(self):
+        # Ahead of the ModelAdmin's own, whose <object_id>/ would take them for ids.
+        return [
+            path("check/", self.admin_site.admin_view(self.check_view), name="jobs_updatecheck_check"),
+            path("dismiss/", self.admin_site.admin_view(self.dismiss_view), name="jobs_updatecheck_dismiss"),
+            path("undismiss/", self.admin_site.admin_view(self.undismiss_view), name="jobs_updatecheck_undismiss"),
+            *super().get_urls(),
+        ]
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        return TemplateResponse(request, "admin/jobs/updatecheck/updates.html", {
+            **self.admin_site.each_context(request),
+            "opts": self.opts,
+            "title": "Updates",
+            "can_dismiss": request.user.has_perm("jobs.add_dismissedadvisory"),
+            "can_undismiss": request.user.has_perm("jobs.delete_dismissedadvisory"),
+            **updates_page(started=started_from(request.GET.get("started"))),
+        })
+
+    def check_view(self, request):
+        """Starts the check, as cron does, and returns to the page, which reloads until it's done."""
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        if check_running():
+            messages.info(request, "A check is running already.")
+            return redirect("admin:jobs_updatecheck_changelist")
+        started = timezone.now()
+        start_check()
+        return redirect(f"{reverse('admin:jobs_updatecheck_changelist')}?started={started_param(started)}")
+
+    def dismiss_view(self, request):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not request.user.has_perm("jobs.add_dismissedadvisory"):
+            raise PermissionDenied
+        key = request.POST.get("key", "")
+        check = UpdateCheck.objects.order_by("-checked_at").first()
+        finding = next((
+            finding for finding in (check.findings if check else [])
+            if finding["key"] == key and finding["kind"] == "advisory"
+        ), None)
+        if finding is None:
+            messages.error(request, "The newest check doesn't list that advisory, so nothing was marked.")
+        else:
+            DismissedAdvisory.objects.update_or_create(key=key, defaults={
+                "package": finding["package"],
+                "advisory": finding["advisory"],
+                "note": request.POST.get("note", "").strip()[:1000],
+            })
+            messages.success(request, f"{finding['advisory']} is marked as not applying to {finding['package']}.")
+        return redirect("admin:jobs_updatecheck_changelist")
+
+    def undismiss_view(self, request):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not request.user.has_perm("jobs.delete_dismissedadvisory"):
+            raise PermissionDenied
+        mark = DismissedAdvisory.objects.filter(key=request.POST.get("key", "")).first()
+        if mark is None:
+            messages.error(request, "That advisory wasn't marked.")
+        else:
+            mark.delete()
+            messages.success(request, f"{mark.advisory} counts again for {mark.package}.")
+        return redirect("admin:jobs_updatecheck_changelist")
 
 
 def _counts_in_order(run) -> list[tuple[str, int]]:

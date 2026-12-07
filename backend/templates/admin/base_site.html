@@ -1,0 +1,16 @@
+{% extends "admin/base.html" %}
+{% load update_notice %}
+{% comment %}Django's own base_site.html, with the line about updates above each page's messages.{% endcomment %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{% block branding %}
+<div id="site-name"><a href="{% url 'admin:index' %}">{{ site_header|default:_('Django administration') }}</a></div>
+{% if user.is_anonymous %}
+  {% include "admin/color_theme_toggle.html" %}
+{% endif %}
+{% endblock %}
+
+{% block nav-global %}{% endblock %}
+
+{% block messages %}{% update_notice %}{{ block.super }}{% endblock messages %}

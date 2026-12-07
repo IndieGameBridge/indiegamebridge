@@ -1,0 +1,163 @@
+{% extends "admin/base_site.html" %}
+
+{% block extrahead %}{{ block.super }}{% if waiting %}<meta http-equiv="refresh" content="{{ reload_seconds }}">{% endif %}{% endblock %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+  .updates { max-width: 1100px; }
+  .updates-checked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
+  .updates-checked p { margin: 0; }
+  .updates-checked form { margin: 0; }
+  .updates h2 { margin: 28px 0 4px; }
+  .updates-intro { max-width: 75ch; margin: 0 0 10px; color: var(--body-quiet-color); }
+  .updates-none { margin: 0 0 8px; color: var(--body-quiet-color); }
+  .updates-problems { margin: 0 0 12px; }
+  .updates-problems summary { color: var(--error-fg); cursor: pointer; }
+  /* A table wider than a phone scrolls inside its own frame, not the whole page, keeping its
+     columns wide enough to read. */
+  .updates-table { overflow-x: auto; margin: 0 0 12px; }
+  .updates-table table { width: 100%; min-width: 620px; }
+  .updates-table td, .updates-table th { vertical-align: top; }
+  .updates-table td { overflow-wrap: break-word; }
+  .updates-table .updates-advisories { min-width: 280px; }
+  .updates-quiet { color: var(--body-quiet-color); font-size: 0.75rem; }
+  .updates-advisory + .updates-advisory { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline-color); }
+  .updates-advisory p { margin: 0 0 4px; padding: 0; }
+  .updates details > summary { color: var(--link-fg); cursor: pointer; }
+  .updates-folded > summary { margin: 0 0 4px; }
+  .updates-folded[open] > summary { margin-bottom: 10px; }
+  .updates-dismiss > summary { font-size: 0.75rem; }
+  .updates-form { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+  .updates-form input[type="text"] { flex: 1 1 180px; min-width: 0; }
+  .updates input.updates-remove { background: var(--delete-button-bg); }
+  .updates input.updates-remove:hover, .updates input.updates-remove:focus { background: var(--delete-button-hover-bg); }
+</style>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">Home</a>
+&rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+&rsaquo; Updates
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main" class="updates">
+  <div class="updates-checked">
+    {% if check %}
+      <p>Checked {{ checked_text }}, {{ checked_ago }}: {{ check.python_packages }} Python packages on this server and {{ check.frontend_packages }} frontend packages in its copy of package-lock.json.</p>
+    {% else %}
+      <p>No update check has run yet.</p>
+    {% endif %}
+    {% if not waiting %}<form method="post" action="{% url 'admin:jobs_updatecheck_check' %}">{% csrf_token %}<input type="submit" value="Check now"></form>{% endif %}
+  </div>
+  {% if waiting %}
+    <ul class="messagelist"><li class="info">Checking now. The page reloads every {{ reload_seconds }} seconds until the check is done, usually within a minute.</li></ul>
+  {% elif waited_too_long %}
+    <p class="errornote">The check hasn't finished in 2 minutes. <a href="{{ job_runs_url }}">See its runs</a></p>
+  {% endif %}
+  {% if failed_run %}
+    <p class="errornote">The newest check failed, {{ failed_ago }}: {{ failed_run.error|truncatechars:300 }} <a href="{{ job_runs_url }}">See its runs</a></p>
+  {% endif %}
+
+  {% if check %}
+    {% if check.problems %}
+      <details class="updates-problems">
+        <summary>{{ check.problems|length }} lookup{{ check.problems|length|pluralize }} failed, so what {{ check.problems|length|pluralize:"it,they" }} would have found is missing</summary>
+        <ul>{% for problem in check.problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+      </details>
+    {% endif %}
+
+    {% for section in sections %}
+      <h2>{{ section.title }} ({{ section.count }})</h2>
+      <p class="updates-intro">{{ section.intro }}</p>
+      {% if section.packages %}
+        <div class="updates-table"><table>
+          <thead><tr><th>Package</th><th>Installed</th><th>Update to</th><th>Advisories</th><th>First found</th></tr></thead>
+          <tbody>
+          {% for row in section.packages %}
+            <tr>
+              <td>{{ row.package }}<div class="updates-quiet">{{ row.where }}</div></td>
+              <td>{{ row.installed }}</td>
+              <td>{{ row.update_to|default:"No fix yet" }}</td>
+              <td class="updates-advisories">
+                {% if section.folded %}
+                  <details class="updates-folded">
+                    <summary>{{ row.advisories|length }} advisor{{ row.advisories|length|pluralize:"y,ies" }}{% if row.gravest %}, the gravest {{ row.gravest|lower }}{% endif %}</summary>
+                    {% include "admin/jobs/updatecheck/advisories.html" %}
+                  </details>
+                {% else %}
+                  {% include "admin/jobs/updatecheck/advisories.html" %}
+                {% endif %}
+              </td>
+              <td>{{ row.since }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+      {% endif %}
+      {% if section.support %}
+        <div class="updates-table"><table>
+          <thead><tr><th>Product</th><th>In use</th><th>Security support ends</th><th>Newest in its line</th><th>First found</th></tr></thead>
+          <tbody>
+          {% for row in section.support %}
+            <tr><td>{{ row.product }} {{ row.cycle }}</td><td>{{ row.installed }}</td><td>{{ row.ends_text }}</td><td>{{ row.newest }}</td><td>{{ row.since }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+      {% endif %}
+      {% if section.newer and section.folded %}
+        <details class="updates-folded">
+          <summary>Show the {{ section.newer|length }} newer version{{ section.newer|length|pluralize }}</summary>
+          {% include "admin/jobs/updatecheck/newer.html" %}
+        </details>
+      {% elif section.newer %}
+        {% include "admin/jobs/updatecheck/newer.html" %}
+      {% endif %}
+      {% if not section.packages and not section.support and not section.newer %}<p class="updates-none">None.</p>{% endif %}
+    {% endfor %}
+
+    {% if dismissed %}
+      <h2>Doesn't apply ({{ dismissed|length }})</h2>
+      <p class="updates-intro">Advisories marked as not applying to this site. They stay out of the sections above and the notice on every admin page for as long as the check finds them.</p>
+      <div class="updates-table"><table>
+        <thead><tr><th>Package</th><th>Advisory</th><th>Why it doesn't apply</th><th>Marked</th><th></th></tr></thead>
+        <tbody>
+        {% for row in dismissed %}
+          <tr>
+            <td>{{ row.package }} {{ row.installed }}</td>
+            <td><a href="{{ row.url }}" target="_blank" rel="noopener">{{ row.advisory }}</a>{% if row.summary %}<div class="updates-quiet">{{ row.summary }}</div>{% endif %}</td>
+            <td>{{ row.mark.note }}</td>
+            <td>{{ row.marked_text }}</td>
+            <td>
+              {% if can_undismiss %}
+                <form method="post" action="{% url 'admin:jobs_updatecheck_undismiss' %}">{% csrf_token %}
+                  <input type="hidden" name="key" value="{{ row.key }}">
+                  <input type="submit" class="updates-remove" value="Remove the mark">
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    {% endif %}
+
+    <h2>Support dates</h2>
+    <p class="updates-intro">When the releases in use stop getting security fixes, as endoflife.date gives it.</p>
+    {% if support_dates %}
+      <div class="updates-table"><table>
+        <thead><tr><th>Product</th><th>In use</th><th>Security support ends</th><th>Newest in its line</th></tr></thead>
+        <tbody>
+        {% for row in support_dates %}
+          <tr><td>{{ row.product }} {{ row.cycle }}</td><td>{{ row.installed }}</td><td>{{ row.ends_text }}</td><td>{{ row.newest }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    {% else %}
+      <p class="updates-none">None could be read.</p>
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

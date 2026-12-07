@@ -101,6 +101,17 @@ JOBS = (
         ("rewritten", "Files rewritten for opt-outs"),
         ("removed", "Streams removed for opt-outs"),
     )),
+    # Daily; its findings are on the Updates page, and the "Check now" button there runs it too.
+    Job("check_updates", timedelta(days=1), (
+        ("important", "Important updates"),
+        ("plan", "Updates to plan"),
+        ("optional", "Optional updates"),
+        ("advisories", "Advisories found"),
+        ("dismissed", "Advisories marked as not applying"),
+        ("python_packages", "Python packages checked"),
+        ("frontend_packages", "Frontend packages checked"),
+        ("problems", "Lookups failed"),
+    )),
 )
 
 JOBS_BY_NAME = {job.name: job for job in JOBS}

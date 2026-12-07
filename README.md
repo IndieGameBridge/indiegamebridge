@@ -83,6 +83,14 @@ Every cron run is recorded: when it ran, how long it took, whether it failed, an
 
 The pipeline's jobs also ping Healthchecks.io when they succeed.
 
+A daily job, `check_updates`, looks for what needs updating. It checks the Python packages installed on the server and the frontend's npm packages, as `frontend/package-lock.json` lists them, for security advisories in [OSV](https://osv.dev). It also looks up newer versions of the pinned and listed ones on PyPI and npm, and reads from [endoflife.date](https://endoflife.date) when the Python, Django, PostgreSQL, Next.js and Ubuntu releases in use lose security support. It sends package names and versions only. The admin's **Updates** page lists what it found by priority:
+
+- **Important:** a security fix for a package the site runs, or support that ends within 60 days.
+- **To plan:** an advisory with no fix yet, or in a package only the frontend's build uses, or support that ends within 6 months.
+- **Optional:** a newer version with no advisory.
+
+A "Check now" button runs the check again, and an advisory that doesn't apply to the site can be marked so, with the reason. Every admin page shows a line while something is important, the check is two days old, or its newest run failed.
+
 ### Frontend
 
 Next.js (App Router) with server-side rendering and Tailwind CSS, deployed to Cloudflare Workers via OpenNext. Its middleware passes `/api/`, `/auth/` and `/accounts/` through to Django, so the auth cookies stay first-party, and renews an expired access token on the way. Its calls to the API, and those of the server-rendered pages, carry the visitor's address as Cloudflare saw it, so the rate limits count each visitor.
@@ -104,7 +112,7 @@ The pages are home, Genre Trends, Games, the game pages (`/game/<name>`), stream
 
 ## Tech stack
 
-- **Backend:** Python, Django 6, Django REST Framework, PostgreSQL, Redis and Gunicorn. PyArrow writes the Parquet archive and counts the game history and the profiles' past months from it, XlsxWriter the Excel exports, and HTTPX makes the Twitch, IGDB and Steam calls.
+- **Backend:** Python, Django 6, Django REST Framework, PostgreSQL, Redis and Gunicorn. PyArrow writes the Parquet archive and counts the game history and the profiles' past months from it, XlsxWriter the Excel exports, and HTTPX makes the Twitch, IGDB and Steam calls and the update check's.
 - **Auth:** django-allauth (Twitch) and djangorestframework-simplejwt.
 - **Frontend:** Next.js 16, React 19, TypeScript, Tailwind CSS 4, and OpenNext on Cloudflare Workers.
 - **Data sources:** the [Twitch Helix API](https://dev.twitch.tv/docs/api/reference/), the [IGDB API](https://api-docs.igdb.com/), and Steam: the [Steam Web API](https://steamcommunity.com/dev) for player counts, and the store's app details for prices and reviews.
@@ -121,7 +129,7 @@ backend/
   apps/users/        accounts, sign-in, opt-out, account settings and the usage records
   apps/pages/        pre-rendered page payloads
   apps/api/          the streamer and game searches, the streamer lookup, the Games chart, the game pages, the distribution and page endpoints
-  apps/jobs/         run records and graphs for the scheduled jobs, and the Steam calls page
+  apps/jobs/         run records and graphs for the scheduled jobs, the Steam calls page and the update check
   apps/contact/      the contact form
 frontend/            the Next.js app
 docs/                design notes for planned features

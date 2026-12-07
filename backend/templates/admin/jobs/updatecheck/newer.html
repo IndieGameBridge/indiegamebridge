@@ -1,0 +1,8 @@
+<div class="updates-table"><table>
+  <thead><tr><th>Package</th><th>Installed</th><th>Newest</th><th>First found</th></tr></thead>
+  <tbody>
+  {% for row in section.newer %}
+    <tr><td>{{ row.package }}<div class="updates-quiet">{{ row.where }}</div></td><td>{{ row.installed }}</td><td>{{ row.newest }}</td><td>{{ row.since }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>

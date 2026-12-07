@@ -81,3 +81,84 @@ class JobRun(models.Model):
         self.duration_seconds = (self.finished_at - self.started_at).total_seconds()
         self.status = self.Status.FAILED if self.error else self.Status.SUCCEEDED
         self.save()
+
+
+class UpdateCheck(models.Model):
+    """What one run of check_updates found: the packages with security advisories or newer
+    versions, and when the Python, Django, PostgreSQL, Next.js and Ubuntu releases in use lose
+    security support. The admin's Updates page shows the newest; apps/jobs/updates.py
+    describes each finding."""
+
+    checked_at = models.DateTimeField(
+        db_index=True,
+        help_text="When the check ran.",
+    )
+
+    findings = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="What it found, one object each: an advisory, a support end date or a newer version.",
+    )
+
+    problems = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="The lookups that failed, one line each; what they'd have found is missing.",
+    )
+
+    python_packages = models.PositiveIntegerField(
+        default=0,
+        help_text="The Python packages installed where it ran.",
+    )
+
+    frontend_packages = models.PositiveIntegerField(
+        default=0,
+        help_text="The npm packages the frontend's package-lock.json lists.",
+    )
+
+    class Meta:
+        ordering = ("-checked_at",)
+        verbose_name = "update check"
+        verbose_name_plural = "updates"
+
+    def __str__(self):
+        return f"UpdateCheck: {self.checked_at:%Y-%m-%d %H:%M}"
+
+
+class DismissedAdvisory(models.Model):
+    """An advisory marked "Doesn't apply" on the Updates page, with the reason: it stays out of
+    the important updates and the admin's notice for as long as the check finds it."""
+
+    key = models.CharField(
+        max_length=300,
+        unique=True,
+        help_text="The finding's key: the ecosystem, package and advisory id.",
+    )
+
+    package = models.CharField(
+        max_length=214,
+        help_text="The package it's about, as the check names it.",
+    )
+
+    advisory = models.CharField(
+        max_length=64,
+        help_text="The advisory's id, as OSV gives it: GHSA-…, PYSEC-….",
+    )
+
+    note = models.TextField(
+        blank=True,
+        help_text="Why it doesn't apply to this site.",
+    )
+
+    marked_at = models.DateTimeField(
+        auto_now_add=True,
+        help_text="When it was marked.",
+    )
+
+    class Meta:
+        ordering = ("-marked_at",)
+        verbose_name = "dismissed advisory"
+        verbose_name_plural = "dismissed advisories"
+
+    def __str__(self):
+        return f"DismissedAdvisory: {self.advisory} ({self.package})"
