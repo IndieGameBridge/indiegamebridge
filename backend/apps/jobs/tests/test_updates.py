@@ -3,6 +3,7 @@ Updates page and the notice every admin page shows."""
 
 import io
 import json
+import sys
 import tempfile
 from datetime import datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
@@ -31,6 +32,7 @@ from apps.jobs.updates import (
     frontend_packages,
     is_newer,
     pinned_python_packages,
+    products_in_use,
     version_key,
 )
 from apps.jobs.updates_page import notice, start_check, started_from, started_param, updates_page
@@ -91,6 +93,24 @@ class FakeSources:
 
 def _run(sources, python=(DJANGO,), pinned=("django",), frontend=(), listed=None, products=()):
     return check(sources, list(python), set(pinned), list(frontend), listed or {}, list(products), TODAY)
+
+
+def _django_line(security_only=True, newest="6.0.11"):
+    """endoflife.date's entry for Django 6.0, by default in its security-only months."""
+    return {
+        "name": "6.0", "isEoas": security_only, "eoasFrom": "2026-08-04", "isEol": False, "eolFrom": "2027-04-30",
+        "latest": {"name": newest, "link": f"https://docs.djangoproject.com/en/6.0/releases/{newest}/"},
+    }
+
+
+def _release():
+    """A newer Django release in a security-only line, as the check saves it."""
+    return {
+        "key": "release:PyPI:django:6.0.11", "kind": "release", "priority": IMPORTANT, "ecosystem": PYPI,
+        "package": "Django", "installed": "6.0.10", "cycle": "6.0", "fixed_in": "6.0.11", "build_only": False,
+        "advisory": "Django 6.0.11", "cve": "", "severity": "", "summary": "Django 6.0 now gets security fixes only.",
+        "url": "https://docs.djangoproject.com/en/6.0/releases/6.0.11/",
+    }
 
 
 class VersionTests(SimpleTestCase):
@@ -280,6 +300,66 @@ class CheckTests(SimpleTestCase):
         )
         self.assertEqual(problems, ["endoflife.date, PostgreSQL: no release line 16"])
 
+    def test_a_newer_django_release_in_a_security_only_line_is_important(self):
+        sources = FakeSources(newest={"Django": "6.1.4"}, releases={"django": [_django_line()]})
+
+        findings, problems = _run(sources, products=[Product("django", "Django", "6.0.10", "6.0")])
+
+        self.assertEqual(problems, [])
+        # 6.1.4 isn't offered as optional on top of it: the release says what to update to.
+        self.assertEqual([(f["kind"], f["priority"]) for f in findings], [("release", IMPORTANT), ("support", PLAN)])
+        release = findings[0]
+        self.assertEqual((release["package"], release["installed"], release["fixed_in"]), ("Django", "6.0.10", "6.0.11"))
+        self.assertEqual(release["key"], "release:PyPI:django:6.0.11")
+        self.assertEqual(release["url"], "https://docs.djangoproject.com/en/6.0/releases/6.0.11/")
+
+    def test_no_release_finding_in_active_support_at_the_newest_or_once_osv_lists_the_fix(self):
+        fix = {"GHSA-fix0-0000-0000": _advisory("GHSA-fix0-0000-0000", "Django", ["6.0.11"])}
+        cases = {
+            "in active support": (FakeSources(releases={"django": [_django_line(security_only=False)]}), "6.0.10"),
+            "at the newest": (FakeSources(releases={"django": [_django_line()]}), "6.0.11"),
+            "OSV lists the fix": (
+                FakeSources(ids={"Django": ["GHSA-fix0-0000-0000"]}, advisories=fix, releases={"django": [_django_line()]}),
+                "6.0.10",
+            ),
+        }
+        for case, (sources, installed) in cases.items():
+            with self.subTest(case):
+                sources.newest = {"Django": "6.1.4"}
+                findings, _ = _run(
+                    sources, python=[Package(PYPI, "Django", installed)],
+                    products=[Product("django", "Django", installed, "6.0")],
+                )
+                self.assertNotIn("release", [finding["kind"] for finding in findings])
+
+    def test_a_release_newer_than_the_fix_osv_lists_is_important_too(self):
+        sources = FakeSources(
+            ids={"Django": ["GHSA-fix0-0000-0000"]},
+            advisories={"GHSA-fix0-0000-0000": _advisory("GHSA-fix0-0000-0000", "Django", ["6.0.11"])},
+            releases={"django": [_django_line(newest="6.0.12")]},
+        )
+
+        findings, _ = _run(sources, products=[Product("django", "Django", "6.0.10", "6.0")])
+
+        self.assertEqual(
+            [(finding["kind"], finding["fixed_in"]) for finding in findings if finding["priority"] == IMPORTANT],
+            [("advisory", "6.0.11"), ("release", "6.0.12")],
+        )
+
+    def test_other_products_new_releases_arent_findings_and_a_patched_python_has_no_newest(self):
+        def line(name, newest):
+            return {"name": name, "isEoas": True, "isEol": False, "eolFrom": "2027-10-22", "latest": {"name": newest}}
+
+        sources = FakeSources(releases={"nextjs": [line("16", "16.5.1")], "python": [line("3.12", "3.12.16")]})
+        products = [Product("nextjs", "Next.js", "16.4.6", "16"), Product("python", "Python", "3.12.3", "3.12", "Ubuntu")]
+
+        findings, _ = _run(sources, python=(), pinned=(), products=products)
+
+        self.assertEqual(
+            [(finding["product"], finding["kind"], finding["newest"], finding["patched_by"]) for finding in findings],
+            [("Next.js", "support", "16.5.1", ""), ("Python", "support", "", "Ubuntu")],
+        )
+
     def test_without_osv_the_check_fails(self):
         with self.assertRaises(httpx.ConnectError):
             _run(FakeSources(osv_fails=True))
@@ -320,6 +400,33 @@ class UpdateSourcesTests(SimpleTestCase):
         transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"results": [{}]}))
         with UpdateSources(transport=transport) as sources, self.assertRaises(ValueError):
             sources.advisory_ids([DJANGO, NEXT])
+
+
+class ProductsInUseTests(TestCase):
+    def _products(self, base_prefix, system=None):
+        """The products where the system's os-release says system, or where there's none."""
+        os_release = {"return_value": system} if system is not None else {"side_effect": OSError("no os-release")}
+        with (
+            mock.patch("apps.jobs.updates.platform.freedesktop_os_release", **os_release),
+            mock.patch("apps.jobs.updates.platform.python_version", return_value="3.12.3"),
+            mock.patch.object(sys, "base_prefix", base_prefix),
+        ):
+            return {product.slug: product for product in products_in_use("16.4.6")}
+
+    def test_on_ubuntu_its_point_release_and_the_python_it_patches(self):
+        products = self._products("/usr", {
+            "NAME": "Ubuntu", "ID": "ubuntu", "VERSION_ID": "24.04", "VERSION": "24.04.5 LTS (Noble Numbat)",
+        })
+
+        self.assertEqual(products["ubuntu"], Product("ubuntu", "Ubuntu", "24.04.5", "24.04"))
+        self.assertEqual(products["python"], Product("python", "Python", "3.12.3", "3.12", "Ubuntu"))
+        self.assertEqual((products["nextjs"].version, products["nextjs"].cycle), ("16.4.6", "16"))
+
+    def test_a_python_of_its_own_follows_its_releases(self):
+        products = self._products("C:\\Python312")
+
+        self.assertEqual(products["python"].patched_by, "")
+        self.assertNotIn("ubuntu", products)
 
 
 def _finding(key="advisory:PyPI:django:GHSA-a", priority=IMPORTANT, **extra):
@@ -433,6 +540,46 @@ class UpdatesPageTests(TestCase):
         self.assertContains(response, "1 lookup failed")
         self.assertContains(response, "Important updates: Django.")  # the notice, on this page too
 
+    def test_a_section_counts_its_rows(self):
+        # One advisory in two installed versions of a package: a row for each.
+        self._save([
+            _finding(
+                key="advisory:npm:minimatch:GHSA-m", priority=PLAN, ecosystem=NPM, package="minimatch",
+                installed=version, build_only=True,
+            )
+            for version in ("3.1.2", "9.0.5")
+        ])
+
+        plan = updates_page(now=NOW)["sections"][1]
+
+        self.assertEqual((plan["count"], len(plan["packages"])), (2, 2))
+        self.assertContains(self.client.get(self.url), "<h2>To plan (2)</h2>", html=True)
+
+    def test_a_newer_release_in_a_security_only_line_shows_with_its_release_notes(self):
+        self._save([_release(), {
+            "key": "support:python:3.12", "kind": "support", "priority": "", "product": "Python",
+            "installed": "3.12.3", "cycle": "3.12", "ends": "2028-10-31", "newest": "", "patched_by": "Ubuntu",
+        }])
+
+        context = updates_page(now=NOW)
+        important = context["sections"][0]
+        self.assertEqual((important["count"], important["packages"][0]["update_to"]), (1, "6.0.11"))
+        self.assertEqual(context["support_dates"][0]["newest_text"], "Patched by Ubuntu")
+
+        response = self.client.get(self.url)
+        self.assertContains(
+            response,
+            '<a href="https://docs.djangoproject.com/en/6.0/releases/6.0.11/" target="_blank" rel="noopener">Django 6.0.11</a>',
+            html=True,
+        )
+        self.assertNotContains(response, "fixed in 6.0.11")
+        self.assertContains(response, "<td>Patched by Ubuntu</td>", html=True)
+        self.assertContains(response, "Important updates: Django.")
+        # The fix is the update, so there's no "Doesn't apply" mark for it.
+        self.assertNotContains(response, "Doesn't apply…")
+        self.client.post(reverse("admin:jobs_updatecheck_dismiss"), {"key": "release:PyPI:django:6.0.11", "note": "x"})
+        self.assertFalse(DismissedAdvisory.objects.exists())
+
     def test_marks_an_advisory_as_not_applying_and_back(self):
         self._save([_finding()])
 
@@ -508,6 +655,14 @@ class UpdatesPageTests(TestCase):
         self.assertEqual(run.counts["problems"], 1)
         self.assertIn("Important: Django 6.0.10: GHSA-a, high, fixed in 6.0.11.", run.output)
         self.assertEqual(UpdateCheck.objects.get().findings[0]["advisory"], "GHSA-a")
+
+    def test_the_job_names_a_newer_release_in_a_security_only_line(self):
+        with mock.patch("apps.jobs.management.commands.check_updates.gather_and_check", return_value=([_release()], [], 60, 800)):
+            call_command("check_updates", stdout=io.StringIO())
+
+        run = JobRun.objects.get(job="check_updates")
+        self.assertEqual((run.counts["important"], run.counts["advisories"]), (1, 0))
+        self.assertIn("Important: Django 6.0.10: 6.0.11 is out, and Django 6.0 gets security and data-loss fixes only.", run.output)
 
     def test_a_failed_run_is_shown_on_the_page(self):
         with mock.patch("apps.jobs.management.commands.check_updates.gather_and_check", side_effect=httpx.ConnectError("down")):

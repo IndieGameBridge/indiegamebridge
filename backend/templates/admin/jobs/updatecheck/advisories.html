@@ -1,8 +1,8 @@
 {% for advisory in row.advisories %}
   <div class="updates-advisory">
-    <p><a href="{{ advisory.url }}" target="_blank" rel="noopener">{{ advisory.advisory }}</a>{% if advisory.severity_text %} · {{ advisory.severity_text }}{% endif %}{% if advisory.cve %} · {{ advisory.cve }}{% endif %}{% if advisory.fixed_in %} · fixed in {{ advisory.fixed_in }}{% endif %}</p>
+    <p><a href="{{ advisory.url }}" target="_blank" rel="noopener">{{ advisory.advisory }}</a>{% if advisory.severity_text %} · {{ advisory.severity_text }}{% endif %}{% if advisory.cve %} · {{ advisory.cve }}{% endif %}{% if advisory.fixed_in and advisory.kind == "advisory" %} · fixed in {{ advisory.fixed_in }}{% endif %}</p>
     <p>{{ advisory.summary }}</p>
-    {% if can_dismiss %}
+    {% if can_dismiss and advisory.kind == "advisory" %}
       <details class="updates-dismiss">
         <summary>Doesn't apply…</summary>
         <form class="updates-form" method="post" action="{% url 'admin:jobs_updatecheck_dismiss' %}">{% csrf_token %}

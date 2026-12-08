@@ -102,7 +102,7 @@
           <thead><tr><th>Product</th><th>In use</th><th>Security support ends</th><th>Newest in its line</th><th>First found</th></tr></thead>
           <tbody>
           {% for row in section.support %}
-            <tr><td>{{ row.product }} {{ row.cycle }}</td><td>{{ row.installed }}</td><td>{{ row.ends_text }}</td><td>{{ row.newest }}</td><td>{{ row.since }}</td></tr>
+            <tr><td>{{ row.product }} {{ row.cycle }}</td><td>{{ row.installed }}</td><td>{{ row.ends_text }}</td><td>{{ row.newest_text }}</td><td>{{ row.since }}</td></tr>
           {% endfor %}
           </tbody>
         </table></div>
@@ -151,7 +151,7 @@
         <thead><tr><th>Product</th><th>In use</th><th>Security support ends</th><th>Newest in its line</th></tr></thead>
         <tbody>
         {% for row in support_dates %}
-          <tr><td>{{ row.product }} {{ row.cycle }}</td><td>{{ row.installed }}</td><td>{{ row.ends_text }}</td><td>{{ row.newest }}</td></tr>
+          <tr><td>{{ row.product }} {{ row.cycle }}</td><td>{{ row.installed }}</td><td>{{ row.ends_text }}</td><td>{{ row.newest_text }}</td></tr>
         {% endfor %}
         </tbody>
       </table></div>

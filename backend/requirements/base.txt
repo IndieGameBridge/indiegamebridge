@@ -1,5 +1,5 @@
 asgiref==3.11.1
-Django==6.0.10
+Django==6.0.11
 django-allauth[socialaccount]==65.16.1
 django-environ==0.13.0
 djangorestframework==3.18.3

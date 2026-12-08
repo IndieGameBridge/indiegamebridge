@@ -12,12 +12,13 @@ Its sources are public and keyless, and are sent package names and versions only
 - PyPI and the npm registry, for the newest version of each package the requirements pin or
   package.json lists;
 - endoflife.date, for when the Python, Django, PostgreSQL, Next.js and Ubuntu releases in use
-  lose security support.
+  lose security support, and for the newest release in each one's line.
 
 Priorities:
 - important: an advisory with a fixed version newer than the one installed, in a package the
-  site runs, or one OSV lists as a malicious package; security support that has ended or ends
-  within IMPORTANT_WITHIN;
+  site runs, or one OSV lists as a malicious package; a newer release in a Django line that
+  gets security and data-loss fixes only (SECURITY_ONLY_LINES), whether or not OSV lists its
+  advisories yet; security support that has ended or ends within IMPORTANT_WITHIN;
 - plan: an advisory with no fix yet, or in a frontend package only the build uses, listed
   in package.json's devDependencies alone; security support that ends within PLAN_WITHIN;
 - optional: a newer version of a pinned or listed package that has no advisory.
@@ -27,6 +28,7 @@ An advisory marked "Doesn't apply" on the page counts as none of them.
 import json
 import platform
 import re
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from importlib import metadata
@@ -49,6 +51,11 @@ OPTIONAL = "optional"
 # Security support ending sooner than this is important; sooner than PLAN_WITHIN, to plan.
 IMPORTANT_WITHIN = timedelta(days=60)
 PLAN_WITHIN = timedelta(days=183)
+
+# The products whose lines past active support get security and data-loss fixes only, with the
+# PyPI package that installs each: a newer release in the line in use is important even before
+# OSV lists its advisories, which can take days. Not Next.js: OSV has its advisories on release.
+SECURITY_ONLY_LINES = {"django": "Django"}
 
 # OSV's severities for GitHub's advisories, the gravest first.
 SEVERITIES = ("CRITICAL", "HIGH", "MODERATE", "LOW")
@@ -85,6 +92,9 @@ class Product(NamedTuple):
     version: str
     # Its release line, as endoflife.date names it: "6.0" of Django 6.0.10.
     cycle: str
+    # The system whose own updates patch it in place, so the newest release in its line doesn't
+    # apply: Ubuntu keeps its Python at 3.12.3 and backports the fixes.
+    patched_by: str = ""
 
 
 def package_key(ecosystem: str, name: str) -> str:
@@ -170,9 +180,15 @@ def frontend_packages(path: Path) -> tuple[list[Package], dict[str, Package]]:
 def products_in_use(next_version: str | None) -> list[Product]:
     """The parts of the stack the check follows the support of, at the versions in use where
     it runs; Next.js as package-lock.json gives it, and Ubuntu only on Ubuntu."""
+    try:
+        system = platform.freedesktop_os_release()
+    except OSError:
+        system = {}
     python = platform.python_version()
+    # A venv made from the system's own Python, under /usr, gets its fixes from the system.
+    python_patched_by = system.get("NAME", "") if sys.base_prefix == "/usr" else ""
     products = [
-        Product("python", "Python", python, ".".join(python.split(".")[:2])),
+        Product("python", "Python", python, ".".join(python.split(".")[:2]), python_patched_by),
         Product("django", "Django", django.get_version(), ".".join(django.get_version().split(".")[:2])),
     ]
     connection.ensure_connection()
@@ -180,12 +196,12 @@ def products_in_use(next_version: str | None) -> list[Product]:
     products.append(Product("postgresql", "PostgreSQL", f"{major}.{minor}", str(major)))
     if next_version:
         products.append(Product("nextjs", "Next.js", next_version, next_version.split(".")[0]))
-    try:
-        system = platform.freedesktop_os_release()
-    except OSError:
-        system = {}
     if system.get("ID") == "ubuntu" and system.get("VERSION_ID"):
-        products.append(Product("ubuntu", "Ubuntu", system["VERSION_ID"], system["VERSION_ID"]))
+        line = system["VERSION_ID"]
+        # VERSION names the point release, "24.04.5 LTS (Noble Numbat)"; VERSION_ID only its line.
+        point = (system.get("VERSION") or "").split(" ", 1)[0]
+        version = point if point == line or point.startswith(f"{line}.") else line
+        products.append(Product("ubuntu", "Ubuntu", version, line))
     return products
 
 
@@ -279,12 +295,27 @@ def check(sources, python, pinned, frontend, listed, products, today) -> tuple[l
             with_advisories.add((package.ecosystem, package_key(package.ecosystem, package.name)))
             findings += found
     for product in products:
-        if releases[product] is not None:
-            finding = _support_finding(product, releases[product], today)
-            if finding is None:
-                problems.append(f"endoflife.date, {product.name}: no release line {product.cycle}")
-            else:
-                findings.append(finding)
+        if releases[product] is None:
+            continue
+        line = next((line for line in releases[product] if str(line.get("name")) == product.cycle), None)
+        if line is None:
+            problems.append(f"endoflife.date, {product.name}: no release line {product.cycle}")
+            continue
+        findings.append(_support_finding(product, line, today))
+        release = _release_finding(product, line) if product.slug in SECURITY_ONLY_LINES else None
+        if release is None:
+            continue
+        # Left out once OSV's advisories say to update to it or later: they list its fixes.
+        key = package_key(PYPI, release["package"])
+        fixes = [
+            finding["fixed_in"] for finding in findings
+            if finding["kind"] == "advisory" and finding["ecosystem"] == PYPI
+            and package_key(PYPI, finding["package"]) == key and finding["fixed_in"]
+        ]
+        if all(is_newer(release["fixed_in"], fix) for fix in fixes):
+            findings.append(release)
+            # Like an advisory's fix, it says what to update to, so no newer version is offered too.
+            with_advisories.add((PYPI, key))
     for package in newer_candidates:
         key = package_key(package.ecosystem, package.name)
         if newest[package] and is_newer(newest[package], package.version) and (package.ecosystem, key) not in with_advisories:
@@ -371,16 +402,13 @@ def _advisory_finding(package, members):
     }
 
 
-def _support_finding(product, releases, today):
-    """When the release line in use loses security support; with no priority while that's
-    further off than PLAN_WITHIN. None when endoflife.date doesn't list the line."""
-    release = next((release for release in releases if str(release.get("name")) == product.cycle), None)
-    if release is None:
-        return None
-    ends = release.get("eolFrom") or ""
+def _support_finding(product, line, today):
+    """When the release line in use loses security support, line being endoflife.date's entry
+    for it; with no priority while that's further off than PLAN_WITHIN."""
+    ends = line.get("eolFrom") or ""
     ends_on = date.fromisoformat(ends) if ends else None
     priority = ""
-    if release.get("isEol") is True or (ends_on and ends_on - today <= IMPORTANT_WITHIN):
+    if line.get("isEol") is True or (ends_on and ends_on - today <= IMPORTANT_WITHIN):
         priority = IMPORTANT
     elif ends_on and ends_on - today <= PLAN_WITHIN:
         priority = PLAN
@@ -392,11 +420,41 @@ def _support_finding(product, releases, today):
         "installed": product.version,
         "cycle": product.cycle,
         "ends": ends,
-        "newest": ((release.get("latest") or {}).get("name") or ""),
+        "newest": "" if product.patched_by else str((line.get("latest") or {}).get("name") or ""),
+        "patched_by": product.patched_by,
     }
 
 
-_KINDS = ("advisory", "support", "newer")
+def _release_finding(product, line):
+    """The newest release in the line in use, when it's newer than the one installed and the
+    line gets security and data-loss fixes only; None otherwise."""
+    latest = line.get("latest") or {}
+    newest = str(latest.get("name") or "")
+    if line.get("isEoas") is not True or not newest or not is_newer(newest, product.version):
+        return None
+    package = SECURITY_ONLY_LINES[product.slug]
+    return {
+        "key": f"release:{PYPI}:{package_key(PYPI, package)}:{newest}",
+        "kind": "release",
+        "priority": IMPORTANT,
+        "ecosystem": PYPI,
+        "package": package,
+        "installed": product.version,
+        "cycle": product.cycle,
+        "fixed_in": newest,
+        "build_only": False,
+        "advisory": f"{product.name} {newest}",
+        "cve": "",
+        "severity": "",
+        "summary": (
+            f"{product.name} {product.cycle} now gets security and data-loss fixes only, so every new "
+            f"{product.cycle} release has some. The release notes list them; OSV may not yet."
+        ),
+        "url": latest.get("link") or f"https://pypi.org/project/{quote(package)}/{quote(newest)}/",
+    }
+
+
+_KINDS = ("advisory", "release", "support", "newer")
 _PRIORITIES = (IMPORTANT, PLAN, OPTIONAL, "")
 
 

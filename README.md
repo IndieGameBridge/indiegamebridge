@@ -83,9 +83,9 @@ Every cron run is recorded: when it ran, how long it took, whether it failed, an
 
 The pipeline's jobs also ping Healthchecks.io when they succeed.
 
-A daily job, `check_updates`, looks for what needs updating. It checks the Python packages installed on the server and the frontend's npm packages, as `frontend/package-lock.json` lists them, for security advisories in [OSV](https://osv.dev). It also looks up newer versions of the pinned and listed ones on PyPI and npm, and reads from [endoflife.date](https://endoflife.date) when the Python, Django, PostgreSQL, Next.js and Ubuntu releases in use lose security support. It sends package names and versions only. The admin's **Updates** page lists what it found by priority:
+A daily job, `check_updates`, looks for what needs updating. It checks the Python packages installed on the server and the frontend's npm packages, as `frontend/package-lock.json` lists them, for security advisories in [OSV](https://osv.dev). It also looks up newer versions of the pinned and listed ones on PyPI and npm, and reads from [endoflife.date](https://endoflife.date) when the Python, Django, PostgreSQL, Next.js and Ubuntu releases in use lose security support, and the newest release in each one's line. It sends package names and versions only. The admin's **Updates** page lists what it found by priority:
 
-- **Important:** a security fix for a package the site runs, or support that ends within 60 days.
+- **Important:** a security fix for a package the site runs, or support that ends within 60 days. Once a Django line gets security and data-loss fixes only, each newer release in it counts as a security fix, even before OSV lists its advisories.
 - **To plan:** an advisory with no fix yet, or in a package only the frontend's build uses, or support that ends within 6 months.
 - **Optional:** a newer version with no advisory.
 

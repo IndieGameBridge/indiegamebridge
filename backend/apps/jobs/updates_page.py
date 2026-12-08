@@ -68,7 +68,8 @@ NAMED = 3
 # Each section's priority, title and intro, and whether its packages' advisories are folded
 # into a line each: the important ones are all shown.
 SECTIONS = (
-    (IMPORTANT, "Important", "Security fixes for packages the site runs, and support that ends within 60 days.", False),
+    (IMPORTANT, "Important", "Security fixes for packages the site runs, a newer Django release once its line gets "
+                             "security fixes only, and support that ends within 60 days.", False),
     (PLAN, "To plan", "Advisories with no fix yet or in packages only the frontend's build uses, and support "
                       "that ends within 6 months.", True),
     (OPTIONAL, "Optional", "Newer versions of the packages the requirements pin or package.json lists, with no "
@@ -153,9 +154,16 @@ def _ends_text(ends, today):
     return f"{_date_text(day)}, in {days:,} day{'' if days == 1 else 's'}"
 
 
+def _newest_text(finding):
+    """A support finding's newest release in its line, or who patches the one in use instead."""
+    if finding.get("patched_by"):
+        return f"Patched by {finding['patched_by']}"
+    return finding.get("newest") or ""
+
+
 def _package_rows(findings):
-    """A section's advisories, one row per package with its advisories, the gravest first: the
-    package whose advisory is gravest first, then by name."""
+    """A section's advisories and newer releases of security-only lines, one row per package
+    with them, the gravest first: the package whose advisory is gravest first, then by name."""
     by_package = {}
     for finding in findings:
         by_package.setdefault((finding["ecosystem"], finding["package"], finding["installed"]), []).append(finding)
@@ -203,18 +211,19 @@ def updates_page(now=None, started=None):
     sections = []
     for priority, title, intro, folded in SECTIONS:
         findings = [finding for finding in open_findings if finding["priority"] == priority]
-        sections.append({
+        section = {
             "title": title,
             "intro": intro,
             "folded": folded,
-            "count": len({(f["kind"], _name(f)) for f in findings}),
-            "packages": _package_rows([f for f in findings if f["kind"] == "advisory"]),
+            "packages": _package_rows([f for f in findings if f["kind"] in ("advisory", "release")]),
             "support": [
-                {**f, "ends_text": _ends_text(f["ends"], today), "since": _since([f])}
+                {**f, "ends_text": _ends_text(f["ends"], today), "newest_text": _newest_text(f), "since": _since([f])}
                 for f in findings if f["kind"] == "support"
             ],
             "newer": [{**f, "where": _where(f), "since": _since([f])} for f in findings if f["kind"] == "newer"],
-        })
+        }
+        section["count"] = len(section["packages"]) + len(section["support"]) + len(section["newer"])
+        sections.append(section)
     context.update({
         "checked_text": moment_text(check.checked_at),
         "checked_ago": _ago_text(now - check.checked_at),
@@ -225,7 +234,8 @@ def updates_page(now=None, started=None):
             for finding in check.findings if finding["key"] in dismissed
         ],
         "support_dates": [
-            {**f, "ends_text": _ends_text(f["ends"], today)} for f in check.findings if f["kind"] == "support"
+            {**f, "ends_text": _ends_text(f["ends"], today), "newest_text": _newest_text(f)}
+            for f in check.findings if f["kind"] == "support"
         ],
     })
     return context

@@ -69,6 +69,11 @@ def _line(finding):
         fix = f", fixed in {finding['fixed_in']}" if finding["fixed_in"] else ", no fix yet"
         severity = f", {finding['severity'].lower()}" if finding["severity"] else ""
         return f"{finding['package']} {finding['installed']}: {finding['advisory']}{severity}{fix}."
+    if finding["kind"] == "release":
+        return (
+            f"{finding['package']} {finding['installed']}: {finding['fixed_in']} is out, and {finding['package']} "
+            f"{finding['cycle']} gets security and data-loss fixes only."
+        )
     if finding["kind"] == "support":
         return f"{finding['product']} {finding['cycle']}'s security support ends {finding['ends'] or 'on no date yet'}."
     return f"{finding['package']} {finding['installed']}, newest {finding['newest']}."
