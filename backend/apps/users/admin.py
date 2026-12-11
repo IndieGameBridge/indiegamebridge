@@ -19,6 +19,7 @@ from apps.users.models import (
     TwitchExclusion,
     User,
 )
+from apps.users.new_entries import NewEntriesAdminMixin
 from core.utils.admin_export import CsvExportAdminMixin, days_between, minutes_between, utc_minute
 
 # A streamer search's filters other than the genres, the evening parts and the game, each with
@@ -44,7 +45,10 @@ def _utc(value):
 
 
 @admin.register(User)
-class CustomUserAdmin(UserAdmin):
+class CustomUserAdmin(NewEntriesAdminMixin, UserAdmin):
+    # The menu counts the users who signed up since the list was last opened.
+    new_entries_field = "date_joined"
+    new_entries_staff = "is_staff"
     # UserAdmin.list_display minus last_name (field kept, just not shown -
     # it's unused for Twitch-login accounts).
     list_display = (
@@ -86,11 +90,12 @@ class CustomUserAdmin(UserAdmin):
 
 
 @admin.register(LoginSnapshot)
-class LoginSnapshotAdmin(CsvExportAdminMixin, admin.ModelAdmin):
+class LoginSnapshotAdmin(NewEntriesAdminMixin, CsvExportAdminMixin, admin.ModelAdmin):
     """Rows are created by the login signal only - no adding or editing here.
     Deleting stays enabled on purpose: snapshots are user PII and admins may
     need to purge them. The newest can be exported for studying who comes back."""
 
+    new_entries_staff = "user__is_staff"
     change_list_template = "admin/export/change_list.html"
     export_name = "logins"
     list_display = ("user", "created_at_utc", "ip_address", "location")
@@ -145,11 +150,12 @@ class LoginSnapshotAdmin(CsvExportAdminMixin, admin.ModelAdmin):
         ]
 
 
-class SittingRecordAdmin(CsvExportAdminMixin, admin.ModelAdmin):
+class SittingRecordAdmin(NewEntriesAdminMixin, CsvExportAdminMixin, admin.ModelAdmin):
     """What the usage records grouped in sittings share. The site writes them, so there's no
     adding or editing here; deleting stays allowed. No row names who it was; a sitting holds
     one person's records made close together. The newest can be exported as a CSV file."""
 
+    new_entries_staff = "staff"
     change_list_template = "admin/export/change_list.html"
     list_filter = ("staff",)
     date_hierarchy = "created_at"
@@ -348,7 +354,8 @@ def _game_text(game_id, game_names: dict) -> str:
 
 
 @admin.register(TwitchExclusion)
-class TwitchExclusionAdmin(admin.ModelAdmin):
+class TwitchExclusionAdmin(NewEntriesAdminMixin, admin.ModelAdmin):
+    new_entries_field = "optout_at"
     list_display = ("twitch_id", "optout_at")
     search_fields = ("twitch_id",)
     ordering = ("-optout_at",)

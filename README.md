@@ -91,6 +91,8 @@ A daily job, `check_updates`, looks for what needs updating. It checks the Pytho
 
 A "Check now" button runs the check again, and an advisory that doesn't apply to the site can be marked so, with the reason. Every admin page shows a line while something is important, the check is two days old, or its newest run failed.
 
+The admin's home page and side menu also show, beside some lists' names, how many entries each list has gained since the staff member last opened it: contact messages, users, logins, streamer and Games searches, streamer lookups, opt-outs, exports and personal lists. Opening the list clears its number, and what staff members do doesn't count.
+
 ### Frontend
 
 Next.js (App Router) with server-side rendering and Tailwind CSS, deployed to Cloudflare Workers via OpenNext. Its middleware passes `/api/`, `/auth/` and `/accounts/` through to Django, so the auth cookies stay first-party, and renews an expired access token on the way. Its calls to the API, and those of the server-rendered pages, carry the visitor's address as Cloudflare saw it, so the rate limits count each visitor.
@@ -126,7 +128,7 @@ backend/
   apps/streams/      streams, streamers and games, the search, Games, game page and Genre Trends read models, the archive
   apps/userlists/    personal lists
   apps/exports/      Excel, CSV and JSON exports
-  apps/users/        accounts, sign-in, opt-out, account settings and the usage records
+  apps/users/        accounts, sign-in, opt-out, account settings, the usage records and the admin's counts of new entries
   apps/pages/        pre-rendered page payloads
   apps/api/          the streamer and game searches, the streamer lookup, the Games chart, the game pages, the distribution and page endpoints
   apps/jobs/         run records and graphs for the scheduled jobs, the Steam calls page and the update check

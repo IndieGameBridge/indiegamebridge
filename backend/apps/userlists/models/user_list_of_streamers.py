@@ -66,6 +66,8 @@ class UserListOfStreamers(models.Model):
         # since created_at only resolves to the OS clock's granularity and two
         # lists made in the same tick would otherwise come back in any order.
         ordering = ("-created_at", "-id")
+        # Django's own plural would add an s to the end: "user list of streamerss".
+        verbose_name_plural = "user lists of streamers"
 
     def __str__(self):
         return f"UserListOfStreamers: {self.title} of {self.owner}"

@@ -4,16 +4,18 @@ from django.db.models.functions import Lag, RowNumber
 
 from apps.exports.graphs import export_graphs
 from apps.exports.models import Export
+from apps.users.new_entries import NewEntriesAdminMixin
 from core.utils.admin_charts import GraphsAdminMixin
 from core.utils.admin_export import CsvExportAdminMixin, days_between, utc_minute
 
 
 @admin.register(Export)
-class ExportAdmin(CsvExportAdminMixin, GraphsAdminMixin, admin.ModelAdmin):
+class ExportAdmin(NewEntriesAdminMixin, CsvExportAdminMixin, GraphsAdminMixin, admin.ModelAdmin):
     """The export endpoints write these. Deleting stays allowed, as for login
     snapshots: each row is one user's usage data. Graphs of them are a link away
     from the list, and the newest can be exported."""
 
+    new_entries_staff = "user__is_staff"
     export_name = "exports"
     graphs_title = "Export graphs"
     list_display = ("created_at", "user", "source", "list_of_streamers", "file_format", "rows")

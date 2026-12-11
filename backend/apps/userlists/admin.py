@@ -6,6 +6,7 @@ from apps.userlists.models import (
     UserLabelForListOfStreamers,
     UserListOfStreamers,
 )
+from apps.users.new_entries import NewEntriesAdminMixin
 
 
 @admin.register(UserLabelForListOfStreamers)
@@ -28,7 +29,8 @@ class UserLabelForListOfStreamersAdmin(admin.ModelAdmin):
 
 
 @admin.register(UserListOfStreamers)
-class UserListOfStreamersAdmin(admin.ModelAdmin):
+class UserListOfStreamersAdmin(NewEntriesAdminMixin, admin.ModelAdmin):
+    new_entries_staff = "owner__is_staff"
     list_display = ("title", "owner", "label_titles", "created_at")
     search_fields = ("title", "owner__username")
     list_select_related = ("owner",)

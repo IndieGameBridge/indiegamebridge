@@ -32,6 +32,10 @@ class AccountSettings(models.Model):
         help_text="If True, the user's feature-usage analytics are collected."
     )
 
+    class Meta:
+        # Django's own plural would add an s: "account settingss".
+        verbose_name_plural = "account settings"
+
     def __str__(self):
         return f"AccountSettings for {self.user}"
 

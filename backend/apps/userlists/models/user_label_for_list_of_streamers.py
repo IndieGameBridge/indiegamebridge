@@ -48,6 +48,8 @@ class UserLabelForListOfStreamers(models.Model):
     class Meta:
         # Alphabetical by default: labels are picked from a list, not ranked.
         ordering = ("title",)
+        # Django's own plural would add an s to the end: "user label for list of streamerss".
+        verbose_name_plural = "user labels for lists of streamers"
 
     def __str__(self):
         return f"UserLabelForListOfStreamers: {self.title} ({self.color}) of {self.owner}"
