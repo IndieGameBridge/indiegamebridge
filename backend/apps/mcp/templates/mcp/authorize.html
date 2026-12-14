@@ -1,0 +1,18 @@
+{% extends "mcp/base.html" %}
+{% block content %}
+<h1>Connect {{ client_name }} to IndieGameBridge?</h1>
+<p class="signed-in">Signed in with Twitch as <strong>{{ username }}</strong>.</p>
+<p><strong>{{ client_name }}</strong> asks to use IndieGameBridge as you. If you allow it, it can:</p>
+<ul>
+  {% for ability in abilities %}<li>{{ ability }}</li>{% endfor %}
+</ul>
+<p>It can't change anything in your account.</p>
+<form method="post" action="{{ action }}">
+  {% csrf_token %}
+  <div class="actions">
+    <button class="button primary" type="submit" name="decision" value="allow">Allow</button>
+    <button class="button secondary" type="submit" name="decision" value="deny">Cancel</button>
+  </div>
+</form>
+<p class="note">The app named itself. Allow only an app you're connecting yourself: after you choose, you go back to {{ destination }}.</p>
+{% endblock %}

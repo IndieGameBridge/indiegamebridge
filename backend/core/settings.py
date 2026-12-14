@@ -38,6 +38,14 @@ TWITCH_OAUTH_CLIENT_SECRET = env("TWITCH_OAUTH_CLIENT_SECRET", default="")
 # Frontend origin (post-login redirect target, CSRF/CORS trusted origin)
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3000")
 
+# The API's own public origin, as AI apps reach it: the MCP server's address and its sign-in's
+# endpoints are built from it (apps.mcp).
+API_URL = env("API_URL", default="http://localhost:8000").rstrip("/")
+
+# Who may connect an AI app through the MCP server: usernames separated by commas, or * for
+# every signed-in user. Left empty, nobody can.
+MCP_ALLOWED_USERS = env.list("MCP_ALLOWED_USERS", default=[])
+
 # Redis connection for the shared cache (rate-limit counters live here so the
 # count is global across gunicorn workers - not per-process). Leave blank in
 # local dev to fall back to in-process memory; a single dev process doesn't
@@ -95,6 +103,7 @@ INSTALLED_APPS = [
     "apps.contact",
     "apps.exports",
     "apps.jobs",
+    "apps.mcp",
 ]
 
 SITE_ID = 1
@@ -277,6 +286,12 @@ REST_FRAMEWORK = {
         # A game page, in place of the anon/user ceiling: search engines read
         # thousands of them one after another, and each is a few indexed reads.
         "game_pages": "300/min",
+        # The MCP server's messages, per user: an AI app calls a tool or two per
+        # question, so this only stops one looping on the database.
+        "mcp": "60/min",
+        # The MCP sign-in's registrations and token requests, per address: AI apps
+        # register once and refresh a token an hour.
+        "mcp_signin": "300/hour",
     },
     # See NUM_PROXIES above - lets DRF read the real client IP from
     # X-Forwarded-For so per-IP throttles bucket visitors individually.

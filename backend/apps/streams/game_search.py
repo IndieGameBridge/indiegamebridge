@@ -70,6 +70,21 @@ def _word_pattern(word: str) -> str:
     return "".join(parts)
 
 
+def name_words(text: str) -> list[str]:
+    """The words of a typed name, folded, each once, and only so many: each one is another match
+    on every name."""
+    return list(dict.fromkeys(_fold(text).split()))[:NAME_MAX_WORDS]
+
+
+def name_filter(field: str, words: list[str]) -> Q:
+    """Every word, anywhere in the name `field` holds and in any order: "knight hollow" finds
+    Hollow Knight: Silksong."""
+    condition = Q()
+    for word in words:
+        condition &= Q(**{f"{field}__iregex": _word_pattern(word)})
+    return condition
+
+
 class GameSearch:
     """Single entry point for the Games page's search.
 
@@ -200,15 +215,8 @@ class GameSearch:
         if "year" in self.filters:
             qs = qs.filter(game__release_date__year=self.filters["year"])
         if by_name and NAME_FILTER in self.filters:
-            # Every word typed, anywhere in the name and in any order: "knight hollow" finds
-            # Hollow Knight: Silksong.
-            for word in self._name_words():
-                qs = qs.filter(game__host_name__iregex=_word_pattern(word))
+            qs = qs.filter(name_filter("game__host_name", name_words(self.filters[NAME_FILTER])))
         return qs.order_by("position")
-
-    def _name_words(self) -> list[str]:
-        # Each word once, and only so many: each one is another match on every name.
-        return list(dict.fromkeys(_fold(self.filters[NAME_FILTER]).split()))[:NAME_MAX_WORDS]
 
     @staticmethod
     def _genre_names(game_ids: list[int]) -> dict[int, list[str]]:

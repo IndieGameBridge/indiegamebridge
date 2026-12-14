@@ -1,0 +1,201 @@
+"""The MCP server's sign-in records: the AI apps that registered, each sign-in's one-time code,
+and each user's connected apps with their tokens.
+
+Tokens, codes and secrets are kept as SHA-256 hashes only, so the database never holds one that
+works.
+"""
+
+from django.conf import settings
+from django.db import models
+
+
+class McpClient(models.Model):
+    """An AI app that registered itself to sign users in: Claude, ChatGPT, a code editor.
+
+    Any app can register, with no form to fill in (OAuth dynamic client registration), so its
+    name is only its own claim: the sign-in page shows it beside the address the app sends the
+    user back to.
+    """
+
+    client_id = models.CharField(
+        max_length=64,
+        unique=True,
+        help_text="The id the app signs in with.",
+    )
+
+    auth_method = models.CharField(
+        max_length=30,
+        help_text="How the app proves itself when it asks for tokens: none (its PKCE verifier alone), or its secret"
+            " in the request's body (client_secret_post) or header (client_secret_basic).",
+    )
+
+    secret_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="SHA-256 of the app's secret; empty for an app with none.",
+    )
+
+    name = models.CharField(
+        max_length=100,
+        help_text="The app's name, as it gave it.",
+    )
+
+    redirect_uris = models.JSONField(
+        default=list,
+        help_text="Where the app may send a user back to after the sign-in.",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        help_text="When it registered.",
+    )
+
+    class Meta:
+        verbose_name = "AI app"
+        verbose_name_plural = "AI apps"
+
+    def __str__(self):
+        return self.name
+
+
+class McpConnection(models.Model):
+    """One user's AI app, connected: made when the user allows the app on the sign-in page, and
+    ended by a disconnect.
+
+    It holds the connection's current access and refresh tokens. Each refresh replaces both, and
+    the refresh token just replaced is kept, so it can't be used again by someone else unseen.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="mcp_connections",
+    )
+
+    client = models.ForeignKey(
+        McpClient,
+        on_delete=models.CASCADE,
+        related_name="connections",
+    )
+
+    scope = models.CharField(
+        max_length=200,
+        help_text="What the user allowed the app to do.",
+    )
+
+    access_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        help_text="SHA-256 of the current access token.",
+    )
+
+    access_expires_at = models.DateTimeField()
+
+    refresh_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        help_text="SHA-256 of the current refresh token.",
+    )
+
+    refresh_expires_at = models.DateTimeField()
+
+    previous_refresh_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="SHA-256 of the refresh token the last refresh replaced. Used again after a short grace, it ends"
+            " the connection: someone else may hold it.",
+    )
+
+    refreshed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the tokens were last refreshed.",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        help_text="When the user allowed the app.",
+    )
+
+    last_used_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the app last called the MCP server, to the minute.",
+    )
+
+    revoked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the connection was ended; empty while it's on.",
+    )
+
+    class Meta:
+        verbose_name = "connected AI app"
+        verbose_name_plural = "connected AI apps"
+
+    def __str__(self):
+        return f"{self.client.name} for {self.user}"
+
+
+class McpAuthorizationCode(models.Model):
+    """A sign-in's one-time code: what the user allowed, for the app to trade, with its PKCE
+    verifier, for the connection's first tokens, within minutes. A code traded twice ends the
+    connection made from it."""
+
+    code_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        help_text="SHA-256 of the code.",
+    )
+
+    client = models.ForeignKey(
+        McpClient,
+        on_delete=models.CASCADE,
+        related_name="codes",
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="mcp_codes",
+    )
+
+    redirect_uri = models.TextField(
+        help_text="Where the code was sent: the app must name the same address when it trades it.",
+    )
+
+    code_challenge = models.CharField(
+        max_length=128,
+        help_text="The app's PKCE challenge, which its verifier must match.",
+    )
+
+    scope = models.CharField(
+        max_length=200,
+    )
+
+    expires_at = models.DateTimeField()
+
+    used_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When it was traded; empty until then.",
+    )
+
+    connection = models.ForeignKey(
+        McpConnection,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The connection it was traded for.",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    def __str__(self):
+        return f"McpAuthorizationCode({self.client.name}, {self.user})"

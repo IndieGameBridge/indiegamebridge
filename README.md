@@ -19,6 +19,7 @@ A possible next step is AI-curated streamer lists, built on the personal lists f
 - **Genre Trends** (public): Twitch's game genres compared by streams, streamers and hours streamed over the last four weeks, as a market reference for developers. An overview adds up every language, and each language has a page of its own, which says in a few sentences built from its numbers which genres it favours compared with the other languages, and where Indie stands.
 - **Games** (public): the games streamed most right now, narrowed by streamer size, genre and release year, or found by name. Each game opens a chart of the streams live in every hour of the last four weeks, a line per language, so a streamer can see which hours are quiet, and a game with a page of its own links to it. An overview adds up every language, and each language has a page of its own, which names its most streamed game and the top games that rank far lower in the other languages. A short guide follows the list.
 - **Game pages** (public): a game gets a page at `/game/<name>` once 10 different streamers played it within four weeks, and keeps it. It shows how many streamers played it in the last four weeks, in how many streams and hours; their sizes and languages against indie games (or every game, for the rest); the hours of the day it's streamed; its streamers week by week; and the games its streamers played far more often than streamers in general. It names the game's developers, publishers, platforms and release from IGDB, and its price, reviews and Metacritic score from its Steam store page, with links to both and to its official site. For a game on Steam, it sets its players there against its streams on Twitch, read three times a day in the middle of the evening in the Americas, in Asia & Oceania and in Europe & Africa, by evening and by week. Under that comes its history, month by month since May 2026: streamers, streams, hours played, hours watched and average viewers, for the page languages together and in a table per language. Sentences built from the numbers say what stands out, in both parts, each only where the game's own numbers show it. A page never moves, goes away or leaves search engines' reach: with fewer than 5 streamers it shows totals only, and with none it says when the game was last streamed. Signed-in users open the game's streamers in the search, a language at a time.
+- **MCP server** (early access): an AI app that speaks the Model Context Protocol connects at `/mcp` on the API's address with the user's own IndieGameBridge sign-in, then searches the Games list and reads game pages, with the same numbers and limits as the site. For now only the accounts `MCP_ALLOWED_USERS` names can connect.
 - **Privacy controls:** a streamer can opt out, which erases what was collected about them and keeps them out of future polls and the archive files. Signed-in users can turn off usage tracking, exclude their own streams or delete their account. Searches and streamer lookups are recorded without the user who ran them, and a lookup without the streamer looked up. Sign-in, search, lookup and export records, and contact messages, are deleted after 12 months.
 
 ## How it works
@@ -93,6 +94,18 @@ A "Check now" button runs the check again, and an advisory that doesn't apply to
 
 The admin's home page and side menu also show, beside some lists' names, how many entries each list has gained since the staff member last opened it: contact messages, users, logins, streamer and Games searches, streamer lookups, opt-outs, exports and personal lists. Opening the list clears its number, and what staff members do doesn't count.
 
+### MCP server
+
+`/mcp` on the API's address is an MCP server: the Streamable HTTP transport, each request answered with one JSON object and no session kept, so any Gunicorn worker takes any message. Its two tools are read-only and answer through the site's own code: `search_games` is the Games list's search, and `get_game` reads a game page, with totals only where the page shows totals only.
+
+AI apps sign in to it with OAuth 2.1, as the MCP specification asks:
+
+- The server's metadata (`/.well-known/oauth-protected-resource/mcp`) points an app to the sign-in, and the sign-in's (`/.well-known/oauth-authorization-server`) says what it offers.
+- An app registers itself at `/oauth/register`, then sends the user to `/auth/mcp/authorize/` on the site's own address. The frontend passes that page on to Django with the sign-in cookies, so the user signs in with Twitch as anywhere on the site, then allows the app or doesn't.
+- `/oauth/token` trades the page's one-time code and the app's PKCE verifier for an access token that lasts an hour and a refresh token. Each refresh replaces both, and a replaced refresh token used again after a 30-second grace ends the connection. `/oauth/revoke` ends a connection.
+- Tokens, codes and app secrets are kept as SHA-256 hashes. The server never fetches an address an app gives it, so no app learns the droplet's address.
+- `API_URL` is the API's public address, which the addresses above are built from, and `MCP_ALLOWED_USERS` names the accounts that may connect, or holds `*` for everyone signed in. The admin lists the registered apps and each user's connected apps, and disconnects them.
+
 ### Frontend
 
 Next.js (App Router) with server-side rendering and Tailwind CSS, deployed to Cloudflare Workers via OpenNext. Its middleware passes `/api/`, `/auth/` and `/accounts/` through to Django, so the auth cookies stay first-party, and renews an expired access token on the way. Its calls to the API, and those of the server-rendered pages, carry the visitor's address as Cloudflare saw it, so the rate limits count each visitor.
@@ -109,7 +122,8 @@ The pages are home, Genre Trends, Games, the game pages (`/game/<name>`), stream
   - 300 game pages a minute instead, since search engines read them one after another;
   - 30 searches a minute;
   - 60 list changes and 30 exports an hour;
-  - 5 contact messages an hour.
+  - 5 contact messages an hour;
+  - 60 MCP messages a minute per user, and 300 MCP sign-in requests an hour per address.
 - Cloudflare Turnstile guards the contact form.
 
 ## Tech stack
@@ -133,6 +147,7 @@ backend/
   apps/api/          the streamer and game searches, the streamer lookup, the Games chart, the game pages, the distribution and page endpoints
   apps/jobs/         run records and graphs for the scheduled jobs, the Steam calls page and the update check
   apps/contact/      the contact form
+  apps/mcp/          the MCP server, its tools and its OAuth sign-in
 frontend/            the Next.js app
 docs/                design notes for planned features
 ```
