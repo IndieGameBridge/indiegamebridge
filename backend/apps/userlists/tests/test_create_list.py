@@ -20,7 +20,8 @@ from apps.userlists.models import (
     UserLabelForListOfStreamers,
     UserListOfStreamers,
 )
-from apps.userlists.views.lists import MAX_LISTS_PER_USER, ListsView
+from apps.userlists.lists import MAX_LISTS_PER_USER
+from apps.userlists.views.lists import ListsView
 
 User = get_user_model()
 
@@ -227,7 +228,7 @@ class CreateListTests(TestCase):
         self._make_streamer(1, "top")
 
         with mock.patch(
-            "apps.userlists.views.lists.StreamerInList.objects.bulk_create",
+            "apps.userlists.lists.StreamerInList.objects.bulk_create",
             side_effect=DatabaseError("write failed"),
         ):
             with self.assertRaises(DatabaseError):

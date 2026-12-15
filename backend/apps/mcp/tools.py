@@ -2,9 +2,13 @@
 
 Each answers what the site shows the user on the matching page, through the same code, so the
 same rules hold: the streamer search, with its rate and its 10,000 results; a streamer's profile;
-the Games list's search; and a game's page, with its totals-only rule for a game few streamers
-played. An answer is JSON: as text, for apps that read only text, and as structured content for
-those that read it.
+the Games list's search; a game's page, with its totals-only rule for a game few streamers
+played; and the user's own lists of streamers, which an app may also make and add to, within
+the site's limits. An answer is JSON: as text, for apps that read only text, and as structured
+content for those that read it.
+
+The lists tools need the user to have allowed the app their lists, the "lists" scope; the
+others need "read".
 
 Each call an app makes for a user is recorded as an McpToolCall, without the user, as the site
 records its searches.
@@ -20,7 +24,7 @@ from django.db.models import Q
 from rest_framework.throttling import SimpleRateThrottle
 
 from apps.jobs.models import JobRun
-from apps.mcp.access import game_page_url, site_url
+from apps.mcp.access import LISTS_SCOPE, READ_SCOPE, SCOPES, game_page_url, site_url
 from apps.mcp.models import McpToolCall
 from apps.streams.evening_windows import EVENING_WINDOW_CODES, EVENING_WINDOWS
 from apps.streams.game_pages import BASELINE_NAMES, HIDDEN, HIDDEN_HINT, PAGE_MIN_STREAMERS, WEEK_LABELS, page_content
@@ -34,7 +38,7 @@ from apps.streams.game_search import (
 )
 from apps.streams.languages import ALL_LANGUAGES, LANGUAGE_NAMES, PAGE_LANGUAGES
 from apps.streams.models import Game, GamePage
-from apps.streams.profile import StreamerProfileStreams
+from apps.streams.profile import StreamerProfileStreams, hours_and_minutes
 from apps.streams.recent_days import RECENT_DAYS, recent_days
 from apps.streams.search import (
     EVENING_FILTER,
@@ -45,23 +49,39 @@ from apps.streams.search import (
     StreamerSearch,
 )
 from apps.streams.size_groups import SIZE_GROUPS
-from apps.streams.streamer_lookup import profile_for_login, twitch_login_from
+from apps.streams.streamer_lookup import profile_for_login, profile_ids_for_logins, twitch_login_from
+from apps.userlists import lists as user_lists
+from apps.userlists.lists import MAX_DESCRIPTION, MAX_LISTS_PER_USER, MAX_STREAMERS_PER_LIST, MAX_TITLE
+from apps.userlists.models import UserListOfStreamers
 from apps.users.models import AccountSettings
 from core.utils.paging import page_of
 
 logger = logging.getLogger(__name__)
 
-# What a connected app can do, as the sign-in page lists it.
-ABILITIES = (
-    "Search streamers: by language, size, viewers, how much they streamed, the genres and games they played, and"
-    " when they stream.",
-    "Read streamer profiles: their last 4 weeks, their games, the days they streamed and their past months.",
-    "Search the Games list: the games streamed most on Twitch right now, or games found by name.",
-    "Read game pages: who streamed a game on Twitch in the last 4 weeks, its Steam players against its Twitch"
-    " streams, and its month-by-month history.",
-)
+# What a connected app can do, as the sign-in page lists it, by what the user allows it.
+ABILITIES = {
+    READ_SCOPE: (
+        "Search streamers: by language, size, viewers, how much they streamed, the genres and games they played,"
+        " and when they stream.",
+        "Read streamer profiles: their last 4 weeks, their games, the days they streamed and their past months.",
+        "Search the Games list: the games streamed most on Twitch right now, or games found by name.",
+        "Read game pages: who streamed a game on Twitch in the last 4 weeks, its Steam players against its Twitch"
+        " streams, and its month-by-month history.",
+    ),
+    LISTS_SCOPE: (
+        "Use your lists of streamers: read them with your notes, make new lists and add streamers to them.",
+    ),
+}
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+# Adds to the user's own lists and takes nothing away.
+ADDS = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
+
+# The streamer numbers' 28 days end on the day they're counted.
+DAY_CHANGE = (
+    "At midnight UTC the oldest day leaves the count and the new one starts empty, so the numbers read lower for a"
+    " while after it."
+)
 
 SIZES = ["any", *(group.label for group in SIZE_GROUPS)]
 
@@ -83,6 +103,18 @@ RECENT_STREAMS = 25
 MONTH_KEYS = ("streams", "days_streamed", "hours", "avg_viewers", "peak_viewers", "main_games")
 
 TWITCH_CHANNEL_URL = "https://www.twitch.tv/{}"
+
+# How many streamers create_list and add_to_list take at a time: a page of search_streamers.
+STREAMERS_AT_ONCE = STREAMERS_PAGE_SIZE
+
+# The site's page of the user's lists.
+LISTS_PATH = "/dashboard"
+
+
+def abilities(scope: str) -> list[str]:
+    """What a connection with these scopes can do, as the sign-in page lists it."""
+    granted = scope.split()
+    return [ability for name, lines in ABILITIES.items() if name in granted for ability in lines]
 
 
 class ToolError(Exception):
@@ -177,15 +209,25 @@ def _search_values(name: str, part: str) -> list[int]:
     return [value["v"] for value in one[part] if value["v"] != "any"]
 
 
-class SearchThrottle(SimpleRateThrottle):
-    """The site's own streamer search rate, "search", counted per user in the bucket the site's
-    search uses: a search from an AI app counts the same as one from the site."""
+class SiteThrottle(SimpleRateThrottle):
+    """One of the site's own rates, counted per user in the bucket the site counts it in: a call
+    from an AI app counts the same as the site's request."""
+
+    def get_cache_key(self, request, view):
+        # The request is the user: there's no web request behind a tool call.
+        return self.cache_format % {"scope": self.scope, "ident": request.pk}
+
+
+class SearchThrottle(SiteThrottle):
+    """The streamer search's rate."""
 
     scope = "search"
 
-    def get_cache_key(self, request, view):
-        # The request is the user: there's no web request behind a tool call's search.
-        return self.cache_format % {"scope": self.scope, "ident": request.pk}
+
+class ListsThrottle(SiteThrottle):
+    """The rate of saving lists, which the site also spends on adding a whole search to a list."""
+
+    scope = "userlists_write"
 
 
 def _streamer_language(value) -> str:
@@ -241,7 +283,7 @@ def _counted(at: datetime) -> dict:
     """When a streamer answer's numbers were counted, and the UTC days they cover."""
     first, last = recent_days(at)
     return {
-        "at": at.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "at": _moment(at),
         "first_day": first.isoformat(),
         "last_day": last.isoformat(),
     }
@@ -257,22 +299,35 @@ def _search_counted() -> dict | None:
     return _counted(started) if started else None
 
 
-def _streamer_row(row: dict) -> dict:
-    login = row["login"]
+def _moment(at: datetime) -> str:
+    return at.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _streamer(login: str, display_name: str) -> dict:
     return {
         "login": login,
-        "display_name": row["display_name"],
+        "display_name": display_name,
         "profile_url": f"{site_url()}/streamers/{login}",
         "twitch_url": TWITCH_CHANNEL_URL.format(login),
+    }
+
+
+def _stats(row: dict) -> dict:
+    """A streamer's numbers of the last 4 weeks in one language, as the search counts them."""
+    return {
         "peak_viewers": row["peak_viewers"],
         "avg_viewers": row["avg_viewers"],
         "streams": row["streams_count"],
-        "hours_streamed": row["hours_streamed"],
+        "time_streamed": hours_and_minutes(row["seconds_streamed"]),
         "genres": row["genres"],
         "days_streamed": len(row["days_ago"]),
         # Which of the last 28 days they streamed on: 0 is today, UTC.
         "streamed_days_ago": row["days_ago"],
     }
+
+
+def _streamer_row(row: dict) -> dict:
+    return _streamer(row["login"], row["display_name"]) | _stats(row)
 
 
 def search_streamers(arguments: dict, user=None) -> dict:
@@ -387,9 +442,9 @@ def _profile_answer(profile, payload: dict) -> dict:
     }
 
 
-def get_streamer(arguments: dict, user=None) -> dict:
-    _only(arguments, ("streamer",))
-    text = arguments.get("streamer")
+def _streamer_profile(text):
+    """The profile of the streamer a tool was given, by login, "@login" or channel link. What
+    names no one is an error that doesn't keep, in the call's record, whom it named."""
     if not isinstance(text, str) or not text.strip():
         raise ToolError("streamer is missing: give a Twitch login or a link to the channel.", record="No streamer given")
     login = twitch_login_from(text)
@@ -405,6 +460,12 @@ def get_streamer(arguments: dict, user=None) -> dict:
             f" {len(PAGE_LANGUAGES)} languages.",
             record="No profile by that login",
         )
+    return profile
+
+
+def get_streamer(arguments: dict, user=None) -> dict:
+    _only(arguments, ("streamer",))
+    profile = _streamer_profile(arguments.get("streamer"))
     return _profile_answer(profile, StreamerProfileStreams(profile).results())
 
 
@@ -625,6 +686,200 @@ def get_game(arguments: dict, user=None) -> dict:
     return _page_answer(page, page_content(page))
 
 
+# The lists tools: get_lists, get_list, create_list and add_to_list. What names a list or a
+# streamer is the user's own, so the call's record keeps none of it (_kept_arguments).
+
+def _owner(user):
+    if user is None:
+        raise ToolError("Lists belong to a signed-in user: connect the app to IndieGameBridge first.")
+    return user
+
+
+def _list_url(list_id: int) -> str:
+    return f"{site_url()}/lists/{list_id}"
+
+
+def _saved_from(search: StreamerSearch | None) -> dict | None:
+    """The search a list was saved from, as its filters read; None for a list made by hand."""
+    return {one["label"]: str(one["value"]) for one in search.describe()} if search else None
+
+
+def _list_text(value, name: str, clean, field: str) -> str:
+    """A list's title or note, cleaned and checked as the site's form checks them."""
+    if value is not None and not isinstance(value, str):
+        raise ToolError(f"{name} must be text.")
+    text, error = clean({field: value})
+    if error:
+        raise ToolError(f"{name}: {error[field]}")
+    return text
+
+
+def _find_list(user, value) -> UserListOfStreamers:
+    """One of the user's lists, by its id from get_lists or by its title."""
+    if value is None:
+        raise ToolError("list is missing: give the list's id from get_lists, or its title.")
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ToolError("list must be the list's id from get_lists, or its title.")
+    owned = UserListOfStreamers.objects.filter(owner=user)
+    text = " ".join(str(value).split())
+    if text.isdigit() and (found := owned.filter(id=int(text)).first()):
+        return found
+    matches = list(owned.filter(title__iexact=text)) if isinstance(value, str) and text else []
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        listed = "; ".join(f"id {one.id}, made {one.created_at:%Y-%m-%d}" for one in matches)
+        raise ToolError(
+            f"More than one of your lists is called {text!r} ({listed}). Ask again with the id of the one meant.",
+            record="More than one list by that title",
+        )
+    yours = "; ".join(f"{one.title!r} (id {one.id})" for one in owned[:MAX_LISTS_PER_USER * 2])
+    asked = f"with id {text}" if text.isdigit() else f"called {text!r}"
+    raise ToolError(
+        f"You have no list {asked}. " + (f"Your lists: {yours}." if yours else "You have no lists yet: create_list makes one."),
+        record="No list by that id or title",
+    )
+
+
+def _streamers(value, required: bool) -> tuple[list[int], list[str]]:
+    """The streamers a lists tool was given, by login or channel link: their profile ids, in the
+    order given, and what was given that names no streamer IndieGameBridge has."""
+    if value is None:
+        if required:
+            raise ToolError("streamers is missing: give their Twitch logins, as search_streamers gives them.")
+        return [], []
+    if isinstance(value, str):
+        value = [value]
+    least = 1 if required else 0
+    if (
+        not isinstance(value, list) or not least <= len(value) <= STREAMERS_AT_ONCE
+        or not all(isinstance(one, str) for one in value)
+    ):
+        how_many = f"1 to {STREAMERS_AT_ONCE}" if required else f"up to {STREAMERS_AT_ONCE}"
+        raise ToolError(f"streamers must be a list of {how_many} Twitch logins or channel links.")
+    logins = [twitch_login_from(text) for text in value]
+    found = profile_ids_for_logins(login for login in logins if login)
+    profile_ids, not_found = [], []
+    for text, login in zip(value, logins):
+        if login in found:
+            profile_ids.append(found[login])
+        else:
+            not_found.append(text.strip()[:100])
+    return profile_ids, list(dict.fromkeys(not_found))
+
+
+def _list_entry(entry, stats: dict) -> dict:
+    profile = entry.streamer_profile
+    if profile is None:
+        # The streamer opted out: their details are gone, the user's note stays.
+        return {"removed": True, "note": entry.description, "added_at": _moment(entry.added_at)}
+    row = stats.get(profile.id)
+    numbers = None
+    if row is not None:
+        # The language is named when it isn't the list's own.
+        numbers = ({"language": row["language"]} if "language" in row else {}) | _stats(row)
+    return _streamer(profile.host_login, profile.host_display_name) | {
+        "note": entry.description,
+        "added_at": _moment(entry.added_at),
+        "last_4_weeks": numbers,
+    }
+
+
+def get_lists(arguments: dict, user=None) -> dict:
+    _only(arguments, ("streamer",))
+    owner = _owner(user)
+    holding = _streamer_profile(arguments["streamer"]) if arguments.get("streamer") is not None else None
+    lists = list(user_lists.lists_of(owner, holding=holding.id if holding else None))
+    return {
+        "lists_url": site_url() + LISTS_PATH,
+        "total": len(lists),
+        **({"streamer": holding.host_login} if holding else {}),
+        "lists": [
+            {
+                "id": one.id,
+                "title": one.title,
+                "note": one.description,
+                "labels": [label.title for label in one.labels.all()],
+                "streamers": one.streamers_count,
+                "created_at": _moment(one.created_at),
+                "saved_from_search": _saved_from(user_lists.list_search(one)),
+                "list_url": _list_url(one.id),
+                **({"holds_streamer": one.contains_streamer} if holding else {}),
+            }
+            for one in lists
+        ],
+    }
+
+
+def get_list(arguments: dict, user=None) -> dict:
+    _only(arguments, ("list", "page"))
+    one = _find_list(_owner(user), arguments.get("list"))
+    page = user_lists.list_page(one, _page_number(arguments.get("page")))
+    language = page.search.filters["lang"] if page.search else None
+    return {
+        "id": one.id,
+        "title": one.title,
+        "note": one.description,
+        "labels": [label.title for label in one.labels.all()],
+        "created_at": _moment(one.created_at),
+        "list_url": _list_url(one.id),
+        "saved_from_search": _saved_from(page.search),
+        # The language its numbers are in, when it was saved from a search.
+        "language": StreamerSearch.language_label(language) if language else None,
+        "counted": _search_counted(),
+        "total": page.streamers_count,
+        "page": page.page,
+        "pages": page.pages,
+        "page_size": STREAMERS_PAGE_SIZE,
+        "streamers": [_list_entry(entry, page.stats) for entry in page.entries],
+    }
+
+
+def create_list(arguments: dict, user=None) -> dict:
+    _only(arguments, ("title", "note", "streamers"))
+    owner = _owner(user)
+    title = _list_text(arguments.get("title"), "title", user_lists.clean_title, "title")
+    note = _list_text(arguments.get("note"), "note", user_lists.clean_description, "description")
+    profile_ids, not_found = _streamers(arguments.get("streamers"), required=False)
+    throttle = ListsThrottle()
+    if not throttle.allow_request(owner, None):
+        raise ToolError(f"Too many lists made: IndieGameBridge allows {throttle.num_requests} an hour. Try again later.")
+    try:
+        made = user_lists.create_list(owner, title, note, profile_ids=profile_ids)
+    except (user_lists.TooManyLists, user_lists.ListTooLong) as exc:
+        raise ToolError(str(exc)) from exc
+    return {
+        "id": made.id,
+        "title": made.title,
+        "list_url": _list_url(made.id),
+        "added": made.streamers_count,
+        "not_found": not_found,
+        "streamers": made.streamers_count,
+    }
+
+
+def add_to_list(arguments: dict, user=None) -> dict:
+    _only(arguments, ("list", "streamers"))
+    owner = _owner(user)
+    one = _find_list(owner, arguments.get("list"))
+    profile_ids, not_found = _streamers(arguments.get("streamers"), required=True)
+    try:
+        added = user_lists.add_streamers(owner, one.id, profile_ids)
+    except UserListOfStreamers.DoesNotExist as exc:
+        raise ToolError("That list was deleted a moment ago.") from exc
+    except user_lists.ListTooLong as exc:
+        raise ToolError(str(exc)) from exc
+    return {
+        "id": one.id,
+        "title": one.title,
+        "list_url": _list_url(one.id),
+        "added": added.added,
+        "already_in_list": added.already_in_list,
+        "not_found": not_found,
+        "streamers": added.streamers_count,
+    }
+
+
 # The tools as tools/list describes them.
 
 def definitions() -> list[dict]:
@@ -643,6 +898,13 @@ def definitions() -> list[dict]:
     def range_end(values: list[int], description: str) -> dict:
         return {"type": "integer", "enum": values, "description": description}
 
+    list_schema = {"type": ["integer", "string"], "description": "The list: its id from get_lists, or its title."}
+    streamers_schema = {
+        "type": "array",
+        "items": {"type": "string", "description": "A Twitch login or a link to the channel."},
+        "maxItems": STREAMERS_AT_ONCE,
+    }
+
     evenings = "; ".join(f"{window.code}, {window.label}: {window.utc_hours}" for window in EVENING_WINDOWS)
     return [
         {
@@ -655,9 +917,9 @@ def definitions() -> list[dict]:
                 " the games they played, a game they played, and the part of the day most of their streaming falls in."
                 " A filter left out narrows nothing. Results run from the highest peak viewers down,"
                 f" {STREAMERS_PAGE_SIZE} to a page, up to {MAX_RESULTS:,}. The last 4 weeks are {RECENT_DAYS} days, UTC,"
-                " the day of the count included, each stream counted on the day it started. The numbers are counted"
-                " every 6 hours; counted gives when, and the days they cover. get_streamer reads a streamer's"
-                " profile."
+                f" the day of the count included, each stream counted on the day it started. {DAY_CHANGE} The numbers"
+                " are counted every 6 hours; counted gives when, and the days they cover. get_streamer reads a"
+                " streamer's profile; create_list and add_to_list put streamers in the user's lists."
             ),
             "inputSchema": {
                 "type": "object",
@@ -712,8 +974,8 @@ def definitions() -> list[dict]:
                 " day, named after where it's evening then; the games and genres they played, with hours and viewers;"
                 f" each of the last {RECENT_DAYS} days; their past months, counted from the archive; and their newest"
                 f" streams. Its last 4 weeks are those {RECENT_DAYS} days, each stream counted on the day it started, so"
-                " the days add up to them. A profile is counted at most an hour before it's read and the search every"
-                " 6 hours, so the two can differ by the streams between their counted times."
+                f" the days add up to them. {DAY_CHANGE} A profile is counted at most an hour before it's read and the"
+                " search every 6 hours, so the two can differ by the streams between their counted times."
             ),
             "inputSchema": {
                 "type": "object",
@@ -799,6 +1061,98 @@ def definitions() -> list[dict]:
             },
             "annotations": {"title": "Read a game's page", **READ_ONLY},
         },
+        {
+            "name": "get_lists",
+            "title": "Read your lists",
+            "description": (
+                "Read the user's own lists of streamers on IndieGameBridge, the newest first: each list's id, title,"
+                " note, labels, how many streamers it holds, when it was made, the search it was saved from if it"
+                " was, and its page on IndieGameBridge. With streamer, each list also says whether it holds that"
+                f" streamer. Lists are private to the user, up to {MAX_LISTS_PER_USER} of them. get_list reads a"
+                " list's streamers."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "streamer": {
+                        "type": "string",
+                        "description": "A streamer's Twitch login or a link to their channel: each list then says in"
+                            " holds_streamer whether it holds them.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Read your lists", **READ_ONLY},
+        },
+        {
+            "name": "get_list",
+            "title": "Read a list",
+            "description": (
+                "Read one of the user's lists of streamers: its streamers in the order they were added,"
+                f" {STREAMERS_PAGE_SIZE} to a page, each with the user's note on them and their numbers of the last 4"
+                " weeks as search_streamers counts them: in the list's language when it was saved from a search, else"
+                " in the streamer's main language, which is named. last_4_weeks is null for a streamer with no streams"
+                " in them. A streamer who asked IndieGameBridge to remove their data shows as removed, with the user's"
+                " note."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "list": list_schema,
+                    "page": page_schema(STREAMERS_PAGE_SIZE, "streamers"),
+                },
+                "required": ["list"],
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Read a list", **READ_ONLY},
+        },
+        {
+            "name": "create_list",
+            "title": "Make a list",
+            "description": (
+                "Make a new list of streamers for the user on IndieGameBridge, with a title and a note, and the"
+                " streamers to put in it, by their Twitch logins as search_streamers and get_streamer give them, up"
+                f" to {STREAMERS_AT_ONCE} at a time; add_to_list adds more. A user keeps up to {MAX_LISTS_PER_USER}"
+                f" lists of up to {MAX_STREAMERS_PER_LIST:,} streamers each. A login IndieGameBridge has no streamer"
+                " for is skipped and named in not_found. Each call makes another list, even with the same title."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "maxLength": MAX_TITLE, "description": "The list's title."},
+                    "note": {
+                        "type": "string",
+                        "maxLength": MAX_DESCRIPTION,
+                        "description": "The user's note on what the list is for.",
+                    },
+                    "streamers": streamers_schema | {"description": "The streamers to put in it, in the order to list them."},
+                },
+                "required": ["title"],
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Make a list", **ADDS, "idempotentHint": False},
+        },
+        {
+            "name": "add_to_list",
+            "title": "Add streamers to a list",
+            "description": (
+                "Add streamers to the end of one of the user's lists, by their Twitch logins as search_streamers and"
+                f" get_streamer give them, up to {STREAMERS_AT_ONCE} at a time. A streamer already in the list is"
+                " skipped and counted in already_in_list; a login IndieGameBridge has no streamer for is skipped and"
+                f" named in not_found. A list holds up to {MAX_STREAMERS_PER_LIST:,} streamers: an add that would take"
+                " it past that adds none."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "list": list_schema,
+                    "streamers": streamers_schema | {"minItems": 1, "description": "The streamers to add, in order."},
+                },
+                "required": ["list", "streamers"],
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Add streamers to a list", **ADDS, "idempotentHint": True},
+        },
     ]
 
 
@@ -807,7 +1161,27 @@ HANDLERS = {
     "get_streamer": get_streamer,
     "search_games": search_games,
     "get_game": get_game,
+    "get_lists": get_lists,
+    "get_list": get_list,
+    "create_list": create_list,
+    "add_to_list": add_to_list,
 }
+
+# What the user must have allowed an app for it to use each tool.
+TOOL_SCOPES = {
+    "search_streamers": READ_SCOPE,
+    "get_streamer": READ_SCOPE,
+    "search_games": READ_SCOPE,
+    "get_game": READ_SCOPE,
+    "get_lists": LISTS_SCOPE,
+    "get_list": LISTS_SCOPE,
+    "create_list": LISTS_SCOPE,
+    "add_to_list": LISTS_SCOPE,
+}
+
+# The tools whose records keep none of their arguments: whom a profile was asked for, and
+# what names the user's lists and the streamers in them.
+UNKEPT_ARGUMENTS = {"get_streamer", "get_lists", "get_list", "create_list", "add_to_list"}
 
 
 def _result(answer: dict | None, error: str | None = None) -> dict:
@@ -821,9 +1195,9 @@ def _result(answer: dict | None, error: str | None = None) -> dict:
 
 
 def _kept_arguments(name: str, arguments: dict) -> dict:
-    """What a call's record keeps of its arguments: everything but whom a profile was asked for,
-    each text cut to a name's length."""
-    if name == "get_streamer":
+    """What a call's record keeps of its arguments: everything a search or a game's page was
+    asked with, each text cut to a name's length, and nothing of the other tools'."""
+    if name in UNKEPT_ARGUMENTS:
         return {}
 
     def kept(value):
@@ -838,6 +1212,14 @@ def _kept_arguments(name: str, arguments: dict) -> dict:
     return {str(key)[:50]: kept(value) for key, value in list(arguments.items())[:20]}
 
 
+def _results(answer: dict) -> int:
+    """How many results an answer holds, for its record: a search's or a list's total, the
+    streamers a list change added, else 1 for the page or profile read."""
+    if "total" in answer:
+        return answer["total"]
+    return answer.get("added", 1)
+
+
 def _record(connection, name: str, arguments: dict, answer: dict | None, error: str) -> None:
     """Records a call for a user who allows feature-usage tracking, never at the cost of its answer."""
     if connection is None:
@@ -847,16 +1229,25 @@ def _record(connection, name: str, arguments: dict, answer: dict | None, error: 
         if AccountSettings.tracking_allowed(user):
             McpToolCall.record(
                 user, tool=name, app=connection.client.name[:100], arguments=_kept_arguments(name, arguments),
-                results=None if answer is None else answer.get("total", 1), error=error[:300],
+                results=None if answer is None else _results(answer), error=error[:300],
             )
     except Exception:
         logger.exception("Failed to record an MCP tool call for %s", user)
 
 
+def _not_allowed(scope: str) -> str:
+    what = SCOPES[scope]
+    return (
+        f"This app's connection to IndieGameBridge doesn't allow it to {what[0].lower()}{what[1:]}: it was connected"
+        " before that could be allowed, or without it. To allow it, disconnect IndieGameBridge in the app and"
+        " connect it again."
+    )
+
+
 def call(name, arguments, connection=None) -> dict:
     """A tools/call's result, recorded when it comes from a connection. An unknown tool is the
     caller's mistake, a protocol error; what the tool can't answer is its result, marked as an
-    error."""
+    error, as is a tool the user hasn't allowed the app."""
     handler = HANDLERS.get(name) if isinstance(name, str) else None
     if handler is None:
         raise UnknownTool(f"Unknown tool: {name}")
@@ -866,6 +1257,8 @@ def call(name, arguments, connection=None) -> dict:
         _record(connection, name, {}, None, "The arguments weren't an object.")
         return _result(None, "The arguments must be an object.")
     try:
+        if connection is not None and TOOL_SCOPES[name] not in connection.scope.split():
+            raise ToolError(_not_allowed(TOOL_SCOPES[name]))
         answer = handler(arguments, connection.user if connection else None)
     except ToolError as exc:
         _record(connection, name, arguments, None, exc.record)

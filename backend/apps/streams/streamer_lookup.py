@@ -37,3 +37,16 @@ def profile_for_login(login: str) -> StreamerProfile | None:
     The older one is taken, the same one every time.
     """
     return StreamerProfile.objects.filter(host=StreamerProfile.Host.TWITCH, host_login=login).first()
+
+
+def profile_ids_for_logins(logins) -> dict[str, int]:
+    """The Twitch streamers with these logins, as profile ids by login, the older profile where
+    two share a login, as profile_for_login takes it. A login with no profile is left out."""
+    found = {}
+    rows = (
+        StreamerProfile.objects.filter(host=StreamerProfile.Host.TWITCH, host_login__in=set(logins))
+        .order_by("id").values_list("host_login", "id")
+    )
+    for login, profile_id in rows:
+        found.setdefault(login, profile_id)
+    return found

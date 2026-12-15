@@ -10,7 +10,9 @@ Covered here:
     another site's page;
   - the rate limit, and a connection's last use;
   - each tool call's record: without its user, in sittings, without whom a profile was asked
-    for, and none for a user who turned usage tracking off.
+    for or what a call on the user's lists was given, and none for a user who turned usage
+    tracking off;
+  - the lists tools only for a connection the user allowed their lists.
 """
 
 import json
@@ -25,7 +27,9 @@ from apps.mcp.models import McpClient, McpConnection, McpToolCall
 from apps.mcp.server import PROTOCOL_VERSIONS, McpThrottle
 from apps.mcp.tokens import digest, new_secret
 from apps.streams.game_search import GameSearch
+from apps.streams.models import StreamerProfile
 from apps.streams.search import StreamerSearch
+from apps.userlists.models import UserListOfStreamers
 from apps.users.models import AccountSettings, User
 
 API = "https://api.example.test"
@@ -85,7 +89,7 @@ class AuthTests(McpServerTestCase):
         challenge = response["WWW-Authenticate"]
         self.assertTrue(challenge.startswith("Bearer "))
         self.assertIn(f'resource_metadata="{API}/.well-known/oauth-protected-resource/mcp"', challenge)
-        self.assertIn('scope="read"', challenge)
+        self.assertIn('scope="read lists"', challenge)
         self.assertNotIn("error=", challenge)
 
     def test_a_token_thats_no_good_says_so(self):
@@ -140,11 +144,16 @@ class ProtocolTests(McpServerTestCase):
 
     def test_tools_list(self):
         tools = self._result("tools/list")["tools"]
-        self.assertEqual([tool["name"] for tool in tools], ["search_streamers", "get_streamer", "search_games", "get_game"])
+        self.assertEqual([tool["name"] for tool in tools], [
+            "search_streamers", "get_streamer", "search_games", "get_game", "get_lists", "get_list", "create_list",
+            "add_to_list",
+        ])
         for tool in tools:
             self.assertEqual(tool["inputSchema"]["type"], "object")
-            self.assertTrue(tool["annotations"]["readOnlyHint"])
             self.assertTrue(tool["description"])
+            # Only making a list and adding to one change anything, and neither takes anything away.
+            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("create_list", "add_to_list"))
+            self.assertFalse(tool["annotations"]["destructiveHint"])
 
     def test_an_unknown_method(self):
         body = self._request("resources/list").json()
@@ -273,6 +282,21 @@ class RecordTests(McpServerTestCase):
         call = McpToolCall.objects.get()
         self.assertEqual((call.tool, call.arguments, call.results, call.error), ("get_streamer", {}, None, "No profile by that login"))
 
+    def test_a_call_on_the_users_lists_keeps_none_of_what_it_was_given(self):
+        token = self._connect(scope="read lists")
+        StreamerProfile.objects.create(
+            host=StreamerProfile.Host.TWITCH, host_user_id=1, host_login="someone", host_display_name="Someone",
+        )
+        arguments = {"title": "Secret plans", "note": "call them", "streamers": ["someone", "nobodyhere"]}
+        result = self._result("tools/call", {"name": "create_list", "arguments": arguments}, token=token)
+        self.assertFalse(result["isError"])
+        self._result("tools/call", {"name": "get_lists", "arguments": {}}, token=token)
+        self.assertEqual(
+            list(McpToolCall.objects.order_by("created_at", "id").values_list("tool", "arguments", "results", "error")),
+            # How many it added, then how many lists there are.
+            [("create_list", {}, 1, ""), ("get_lists", {}, 1, "")],
+        )
+
     def test_a_user_who_turned_tracking_off(self):
         AccountSettings.objects.create(user=self.user, allow_tracking=False)
         self._call("search_games", {})
@@ -283,3 +307,33 @@ class RecordTests(McpServerTestCase):
             with self.assertLogs("apps.mcp.tools", level="ERROR"):
                 result = self._call("search_games", {})
         self.assertFalse(result["isError"])
+
+
+class ScopeTests(McpServerTestCase):
+    def _call(self, name, arguments, token):
+        return self._result("tools/call", {"name": name, "arguments": arguments}, token=token)
+
+    def test_a_connection_allowed_to_read_only_cant_use_the_lists(self):
+        # self.token's connection was allowed "read", as every connection was before the lists tools.
+        for name, arguments in (("get_lists", {}), ("create_list", {"title": "New"})):
+            with self.subTest(tool=name):
+                result = self._call(name, arguments, self.token)
+                self.assertTrue(result["isError"])
+                self.assertIn(
+                    "doesn't allow it to read your lists of streamers, make lists and add streamers to them",
+                    result["content"][0]["text"],
+                )
+                self.assertIn("disconnect IndieGameBridge in the app and connect it again", result["content"][0]["text"])
+        self.assertFalse(UserListOfStreamers.objects.exists())
+        self.assertFalse(self._call("search_games", {}, self.token)["isError"])
+
+    def test_a_connection_allowed_the_lists(self):
+        token = self._connect(scope="read lists")
+        made = self._call("create_list", {"title": "New"}, token)["structuredContent"]
+        self.assertEqual(UserListOfStreamers.objects.get().owner, self.user)
+        self.assertEqual(self._call("get_lists", {}, token)["structuredContent"]["lists"][0]["id"], made["id"])
+
+    def test_a_connection_allowed_the_lists_alone(self):
+        token = self._connect(scope="lists")
+        self.assertFalse(self._call("get_lists", {}, token)["isError"])
+        self.assertIn("doesn't allow it to read what IndieGameBridge shows you", self._call("search_games", {}, token)["content"][0]["text"])

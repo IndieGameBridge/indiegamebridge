@@ -150,7 +150,7 @@ class ListEntriesTests(TestCase):
         self._make_streamer(2, "second")
         self._make_streamer(3, "third")
 
-        with mock.patch("apps.userlists.views.list_entries.MAX_STREAMERS_PER_LIST", 2):
+        with mock.patch("apps.userlists.lists.MAX_STREAMERS_PER_LIST", 2):
             response = self._post({"search": "lang=en"})
 
         self.assertEqual(response.status_code, 400)
@@ -162,7 +162,7 @@ class ListEntriesTests(TestCase):
         streamer = self._make_streamer(1, "solo")
         self._add(streamer)
 
-        with mock.patch("apps.userlists.views.list_entries.MAX_STREAMERS_PER_LIST", 1):
+        with mock.patch("apps.userlists.lists.MAX_STREAMERS_PER_LIST", 1):
             response = self._post({"profile_id": streamer.id})
 
         self.assertEqual(response.status_code, 200)
@@ -174,7 +174,7 @@ class ListEntriesTests(TestCase):
         gone.delete()
         streamer = self._make_streamer(2, "new")
 
-        with mock.patch("apps.userlists.views.list_entries.MAX_STREAMERS_PER_LIST", 1):
+        with mock.patch("apps.userlists.lists.MAX_STREAMERS_PER_LIST", 1):
             response = self._post({"profile_id": streamer.id})
 
         self.assertEqual(response.status_code, 400)

@@ -100,8 +100,8 @@ class ListDetailTests(TestCase):
         self.assertEqual(
             entries[0]["streamer"]["stats"],
             {
-                "peak_viewers": 100, "avg_viewers": 50, "streams_count": 8, "hours_streamed": 10, "genres": [],
-                "days_ago": [], "today": "2026-11-05",
+                "peak_viewers": 100, "avg_viewers": 50, "streams_count": 8, "hours_streamed": 10,
+                "seconds_streamed": 36000, "genres": [], "days_ago": [], "today": "2026-11-05",
             },
         )
 

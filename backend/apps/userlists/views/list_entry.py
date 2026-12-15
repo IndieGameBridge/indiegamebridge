@@ -8,8 +8,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.userlists.lists import clean
 from apps.userlists.models import StreamerInList
-from apps.userlists.views.lists import _clean
 
 # Mirrors StreamerInList.description, so an oversized note is a 400 here rather
 # than a 500 at the column boundary.
@@ -31,7 +31,7 @@ class ListEntryView(APIView):
     def patch(self, request, list_id, entry_id):
         entry = self._get_entry(request, list_id, entry_id)
 
-        description = _clean(request.data.get("description"))
+        description = clean(request.data.get("description"))
         if len(description) > MAX_NOTE:
             return Response(
                 {"description": f"At most {MAX_NOTE} characters."},

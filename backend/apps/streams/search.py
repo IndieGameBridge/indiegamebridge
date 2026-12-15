@@ -316,8 +316,12 @@ class StreamerSearch:
     @classmethod
     def _format_stats(cls, row: dict) -> dict:
         """Swap a row's stored stats for their display values, in place."""
-        # Display value: "X hours in last 4 weeks".
-        row["hours_streamed"] = (row.pop("total_duration_seconds") or 0) // 3600
+        seconds = row.pop("total_duration_seconds") or 0
+        # Display value: "X hours in last 4 weeks", whole hours rounded down, so it never
+        # reads as more than the hours filter counted.
+        row["hours_streamed"] = seconds // 3600
+        # The same to the second, for an answer that gives hours and minutes (the MCP server's).
+        row["seconds_streamed"] = seconds
         genre_names = cls._genre_name_map()
         row["genres"] = sorted(
             genre_names.get(genre_id, "N/A") for genre_id in (row.pop("genre_ids") or [])

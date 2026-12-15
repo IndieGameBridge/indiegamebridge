@@ -110,7 +110,7 @@ class MetadataTests(SignInTestCase):
             self.assertEqual(response.json(), {
                 "resource": f"{API}/mcp",
                 "authorization_servers": [API],
-                "scopes_supported": ["read"],
+                "scopes_supported": ["read", "lists"],
                 "bearer_methods_supported": ["header"],
                 "resource_name": "IndieGameBridge",
             })
@@ -310,9 +310,24 @@ class AuthorizeTests(SignInTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(McpAuthorizationCode.objects.count(), 0)
 
-    def test_a_scope_it_doesnt_know_gets_the_default(self):
+    def test_a_scope_it_doesnt_know_gets_them_all(self):
         query = self._allow(self._client_id(), scope="claudeai")
-        self.assertEqual(McpAuthorizationCode.objects.get(code_hash=digest(query["code"])).scope, "read")
+        self.assertEqual(McpAuthorizationCode.objects.get(code_hash=digest(query["code"])).scope, "read lists")
+
+    def test_the_page_lists_what_the_app_asks_for(self):
+        self._sign_in()
+        response = self.client.get(self._authorize_url(self._client_id(), scope="read lists"))
+        self.assertContains(response, "Search the Games list")
+        self.assertContains(response, "Use your lists of streamers: read them with your notes, make new lists")
+        self.assertContains(response, "It can't delete your lists or take streamers out of them")
+        # Asked for reading alone: nothing about the lists, and nothing in the account changes.
+        response = self.client.get(self._authorize_url(self._client_id(), scope="read"))
+        self.assertNotContains(response, "Use your lists of streamers")
+        self.assertContains(response, "It can't change anything in your account.")
+
+    def test_the_lists_alone(self):
+        query = self._allow(self._client_id(), scope="lists")
+        self.assertEqual(McpAuthorizationCode.objects.get(code_hash=digest(query["code"])).scope, "lists")
 
     def test_a_desktop_app_on_another_port_or_with_its_own_scheme(self):
         loopback = self._client_id(redirect_uris=["http://127.0.0.1:5000/callback"])
@@ -459,7 +474,8 @@ class RefreshTests(SignInTestCase):
 
     def test_a_refresh_cant_add_to_what_the_user_allowed(self):
         client_id, old = self._connect()
-        response = self._refresh(client_id, old["refresh_token"], scope="read write")
+        # Allowed to read only (_authorize_url asks for read): its tokens never reach the lists.
+        response = self._refresh(client_id, old["refresh_token"], scope="read lists")
         self.assertEqual(response.json()["error"], "invalid_grant")
 
     def test_another_apps_refresh_token(self):

@@ -18,8 +18,10 @@ class McpToolCall(models.Model):
     Kept to see whether and how the MCP server gets used. Like the site's searches, it names no
     one: a person's calls close together share a sitting (see apps.users.sittings). A streamer's
     profile looked up keeps neither the login asked for nor the streamer, only whether one was
-    found, as the site's streamer lookups do. The server records each call of a user who allows
-    feature-usage tracking. Deleted after 12 months.
+    found, as the site's streamer lookups do. A call on the user's lists keeps none of what it
+    was given either, neither a list's title or note nor the streamers, only how many it read or
+    added. The server records each call of a user who allows feature-usage tracking. Deleted
+    after 12 months.
     """
 
     sitting = models.PositiveBigIntegerField(
@@ -39,14 +41,15 @@ class McpToolCall(models.Model):
     arguments = models.JSONField(
         default=dict,
         blank=True,
-        help_text="What the call asked, as the app sent it; nothing for a streamer's profile.",
+        help_text="What the call asked, as the app sent it; nothing for a streamer's profile or the user's lists.",
     )
 
     results = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="How many results a search found, all pages together, or 1 for a page or profile found; empty"
-            " when the tool couldn't answer.",
+        help_text="How many results a search found, all pages together; how many lists, or streamers in a list,"
+            " were read, or streamers added to one; 1 for a page or profile found. Empty when the tool couldn't"
+            " answer.",
     )
 
     error = models.CharField(

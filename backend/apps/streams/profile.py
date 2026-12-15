@@ -17,6 +17,12 @@ STREAMER_PROFILE_CACHE_TTL = timedelta(hours=1)
 STREAMER_PROFILE_STREAMS_LIMIT = 200
 
 
+def hours_and_minutes(seconds: int) -> str:
+    """A time streamed as a profile writes it: "156 h 54 min"."""
+    hours, remainder = divmod(seconds, 3600)
+    return f"{hours} h {remainder // 60} min"
+
+
 class StreamerProfileStreams:
     """Per-streamer cached profile payload: recent streams list + aggregate stats, and the
     past months counted from the archive files.
@@ -120,7 +126,7 @@ class StreamerProfileStreams:
             ]
             stream["started_at"] = stream["started_at"].isoformat()
             stream["finished_at"] = stream["finished_at"].isoformat()
-            stream["duration"] = self._format_duration(stream["duration"])
+            stream["duration"] = hours_and_minutes(stream["duration"])
             stream["language"] = LANGUAGE_NAMES.get(stream["language"], stream["language"])
 
         return {
@@ -130,7 +136,7 @@ class StreamerProfileStreams:
             "stats": {
                 "recent": {
                     "streams": recent_stats["nof_streams"],
-                    "duration": self._format_duration(recent_stats["total_seconds"] or 0),
+                    "duration": hours_and_minutes(recent_stats["total_seconds"] or 0),
                     "maxv": self._max_viewers_snapshot(top_recent, games_index),
                 },
                 "per_game": self._build_per_game(per_game_acc, games_index),
@@ -355,9 +361,3 @@ class StreamerProfileStreams:
             "at": datetime.fromtimestamp(ts, tz=dt_timezone.utc).isoformat() if ts else None,
             "game": (games_index.get(peak.get("g")) or {}).get("name") or "N/A",
         }
-
-    @staticmethod
-    def _format_duration(duration_seconds: int) -> str:
-        hours, remainder = divmod(duration_seconds, 3600)
-        minutes, _ = divmod(remainder, 60)
-        return f"{hours} h {minutes} min"

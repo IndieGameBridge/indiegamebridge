@@ -5,7 +5,7 @@ list all use one form component, so its fields are worded once here. Each page
 passes the text that differs: the submit button and the failure message.
 """
 
-from apps.userlists.views.lists import MAX_DESCRIPTION, MAX_TITLE
+from apps.userlists.lists import MAX_DESCRIPTION, MAX_TITLE
 
 
 def list_form_labels(*, submit_btn: str, error: str) -> dict:

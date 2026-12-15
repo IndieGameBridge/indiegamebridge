@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # stateless 2026-07-28 revision tries that first (server/discover), is told which versions these
 # are, and falls back to the handshake.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
-SERVER_VERSION = "1.1.1"
+SERVER_VERSION = "1.2.0"
 
 INSTRUCTIONS = (
     "IndieGameBridge (indiegamebridge.com) shows who streams which games on Twitch, from the streams it collects"
@@ -39,9 +39,10 @@ INSTRUCTIONS = (
     " and games they played and when they stream; get_streamer reads a streamer's profile. search_games lists the"
     " games streamed most right now or finds games by name; get_game reads a game's page: its last 4 weeks on"
     " Twitch, its Steam players against its Twitch streams, and its history month by month. To find streamers for"
-    " a game, read its page or search for streamers who played it or similar games. The numbers come from Twitch's"
-    " API, IGDB and Steam, so IndieGameBridge can't license them for reuse: they're for reading. Link to the pages"
-    " on indiegamebridge.com when the user wants more."
+    " a game, read its page or search for streamers who played it or similar games. The user keeps private lists"
+    " of streamers: get_lists and get_list read them, create_list makes one and add_to_list adds streamers to one,"
+    " by their Twitch logins. The numbers come from Twitch's API, IGDB and Steam, so IndieGameBridge can't license"
+    " them for reuse: they're for reading. Link to the pages on indiegamebridge.com when the user wants more."
 )
 
 # JSON-RPC's error codes.

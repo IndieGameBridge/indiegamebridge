@@ -1,8 +1,6 @@
 """The owner's lists of streamers: read them for the dashboard, or create one - from a search, or empty."""
 
 from django.http import QueryDict
-from django.db import transaction
-from django.db.models import Count, Exists, OuterRef
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 from rest_framework import status
@@ -12,47 +10,15 @@ from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
 from apps.streams.search import StreamerSearch
-from apps.userlists.models import (
-    StreamerInList,
-    UserLabelForListOfStreamers,
-    UserListOfStreamers,
+from apps.userlists.lists import (
+    TooManyLists,
+    check_room_for_a_list,
+    clean_description,
+    clean_title,
+    create_list,
+    lists_of,
 )
-
-# How many lists one user may keep. A product limit, not a safety one - see the
-# note on the race in post().
-MAX_LISTS_PER_USER = 20
-
-# Mirror the model's column limits so oversized input is rejected as a 400 here
-# rather than blowing up at the Postgres column boundary as a 500.
-MAX_TITLE = 32
-MAX_DESCRIPTION = 512
-
-# Rows are written in one statement, but 10,000 of them is a lot to hold in memory
-# as model instances at once.
-BULK_BATCH_SIZE = 1000
-
-
-def _clean(value) -> str:
-    """Trim, and strip the NUL bytes Postgres text columns reject."""
-    return str(value or "").replace("\x00", "").strip()
-
-
-def clean_title(data) -> tuple[str, dict | None]:
-    """A list's title from request data, or the 400 payload saying what's wrong with it."""
-    title = _clean(data.get("title"))
-    if not title:
-        return title, {"title": "Give the list a title."}
-    if len(title) > MAX_TITLE:
-        return title, {"title": f"At most {MAX_TITLE} characters."}
-    return title, None
-
-
-def clean_description(data) -> tuple[str, dict | None]:
-    """A list's note from request data, or the 400 payload saying what's wrong with it."""
-    description = _clean(data.get("description"))
-    if len(description) > MAX_DESCRIPTION:
-        return description, {"description": f"At most {MAX_DESCRIPTION} characters."}
-    return description, None
+from apps.userlists.models import UserLabelForListOfStreamers
 
 
 @method_decorator(csrf_protect, name="dispatch")
@@ -86,26 +52,14 @@ class ListsView(APIView):
         return [UserRateThrottle()]
 
     def get(self, request):
-        lists_of_streamers = (
-            UserListOfStreamers.objects.filter(owner=request.user)
-            .annotate(streamers_count=Count("entries"))
-            .prefetch_related("labels")
-            # Django ignores Meta.ordering once annotate() adds a GROUP BY, so
-            # without this the cards would come back in no fixed order.
-            .order_by(*UserListOfStreamers._meta.ordering)
-        )
-
         raw_contains = request.GET.get("contains")
+        contains = None
         if raw_contains is not None:
             try:
                 contains = int(raw_contains)
             except ValueError:
                 return self._bad_request({"contains": "Expected a streamer id."})
-            lists_of_streamers = lists_of_streamers.annotate(contains_streamer=Exists(
-                StreamerInList.objects.filter(
-                    list_of_streamers=OuterRef("pk"), streamer_profile_id=contains,
-                )
-            ))
+        lists_of_streamers = lists_of(request.user, holding=contains)
 
         return Response({
             "lists": [
@@ -149,45 +103,27 @@ class ListsView(APIView):
         if label_error:
             return self._bad_request(label_error)
 
-        # Not a lock: two simultaneous requests could both pass this and leave the
-        # user with 21 lists. The cap is there to keep the dashboard manageable,
-        # so a rare overshoot costs nothing that locking every create would repay.
-        if UserListOfStreamers.objects.filter(owner=request.user).count() >= MAX_LISTS_PER_USER:
-            return self._bad_request(
-                {"detail": f"You already have the maximum of {MAX_LISTS_PER_USER} lists."}
+        try:
+            # Before the search, which is the costly part.
+            check_room_for_a_list(request.user)
+            if raw_search is None:
+                # Nothing to refresh from later, which is what tells the two kinds apart.
+                search_filters, profile_ids = {}, []
+            else:
+                search = StreamerSearch.from_query_params(QueryDict(raw_search))
+                search_filters, profile_ids = search.explicit_filters(), search.profile_ids()
+            list_of_streamers = create_list(
+                request.user, title, description,
+                search_filters=search_filters, profile_ids=profile_ids, labels=labels,
             )
-
-        if raw_search is None:
-            # Nothing to refresh from later, which is what tells the two kinds apart.
-            search_filters, profile_ids = {}, []
-        else:
-            search = StreamerSearch.from_query_params(QueryDict(raw_search))
-            search_filters, profile_ids = search.explicit_filters(), search.profile_ids()
-
-        with transaction.atomic():
-            list_of_streamers = UserListOfStreamers.objects.create(
-                owner=request.user,
-                title=title,
-                description=description,
-                search_filters=search_filters,
-            )
-            if labels:
-                list_of_streamers.labels.set(labels)
-            StreamerInList.objects.bulk_create(
-                [
-                    StreamerInList(
-                        list_of_streamers=list_of_streamers, streamer_profile_id=profile_id,
-                    )
-                    for profile_id in profile_ids
-                ],
-                batch_size=BULK_BATCH_SIZE,
-            )
+        except TooManyLists as exc:
+            return self._bad_request({"detail": str(exc)})
 
         return Response(
             {
                 "id": list_of_streamers.id,
                 "title": list_of_streamers.title,
-                "streamers_count": len(profile_ids),
+                "streamers_count": list_of_streamers.streamers_count,
             },
             status=status.HTTP_201_CREATED,
         )

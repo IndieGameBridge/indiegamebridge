@@ -6,7 +6,7 @@
 <ul>
   {% for ability in abilities %}<li>{{ ability }}</li>{% endfor %}
 </ul>
-<p>It can't change anything in your account.</p>
+{% if adds_to_lists %}<p>It can't delete your lists or take streamers out of them, and can't change anything else in your account.</p>{% else %}<p>It can't change anything in your account.</p>{% endif %}
 <form method="post" action="{{ action }}">
   {% csrf_token %}
   <div class="actions">

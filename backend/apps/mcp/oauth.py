@@ -31,6 +31,7 @@ from rest_framework.views import APIView
 
 from apps.mcp import tokens
 from apps.mcp.access import (
+    LISTS_SCOPE,
     SCOPES,
     api_endpoint,
     authorize_url,
@@ -42,7 +43,7 @@ from apps.mcp.access import (
     site_url,
 )
 from apps.mcp.models import McpClient
-from apps.mcp.tools import ABILITIES
+from apps.mcp.tools import abilities
 from apps.users.authentication import OptionalJWTCookieAuthentication
 
 # How an app may prove itself when it asks for tokens.
@@ -398,17 +399,20 @@ class AuthorizeView(View):
                 back_label=f"Back to {client.name}",
             )
 
+        scope = granted_scope(params.get("scope"))
         if decision is None:
             return render(request, "mcp/authorize.html", {
                 "title": f"Connect {client.name}",
                 "client_name": client.name,
                 "username": user.username,
-                "abilities": ABILITIES,
+                # What the page asks the user to allow: what the app asked for.
+                "abilities": abilities(scope),
+                "adds_to_lists": LISTS_SCOPE in scope.split(),
                 "destination": _destination(redirect_uri),
                 "action": request.get_full_path(),
                 "site_url": site_url(),
             })
         if decision != "allow":
             return back.error("access_denied", "The user didn't allow the connection.")
-        code = tokens.new_code(client, user, redirect_uri, challenge, granted_scope(params.get("scope")))
+        code = tokens.new_code(client, user, redirect_uri, challenge, scope)
         return back.redirect(code=code)

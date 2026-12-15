@@ -6,12 +6,16 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.urls import reverse
 
-# What a connection may do. The one scope: read what the site shows the user. An app gets it
-# whatever it asks for, so an app that asks for a scope of its own still connects.
+# What a connection may do: read what the site shows the user, and use their own lists of
+# streamers. An app that asks for none of these, such as one asking for a scope of its own,
+# gets them all, as the sign-in page lists them.
+READ_SCOPE = "read"
+LISTS_SCOPE = "lists"
 SCOPES = {
-    "read": "Read what IndieGameBridge shows you",
+    READ_SCOPE: "Read what IndieGameBridge shows you",
+    LISTS_SCOPE: "Read your lists of streamers, make lists and add streamers to them",
 }
-DEFAULT_SCOPE = "read"
+DEFAULT_SCOPE = " ".join(SCOPES)
 
 
 def site_url() -> str:
@@ -57,7 +61,7 @@ def may_connect(user) -> bool:
 
 
 def granted_scope(requested: str | None) -> str:
-    """The scopes asked for that exist, or the default one when none of them do."""
+    """The scopes asked for that exist, or all of them when none of them do."""
     asked = set((requested or "").split())
     granted = [scope for scope in SCOPES if scope in asked]
     return " ".join(granted) if granted else DEFAULT_SCOPE

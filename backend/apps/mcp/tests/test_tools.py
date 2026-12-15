@@ -13,10 +13,13 @@ Covered here:
     name matches several;
   - a game page's answer holds what the page shows, the totals only for a game few streamers
     played;
+  - the lists tools read the user's own lists only, and make and fill them within the site's
+    limits, counted in the site's own bucket;
   - what a tool can't take comes back as its result, marked as an error.
 """
 
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
+from types import SimpleNamespace
 from unittest import mock
 
 from django.core.cache import cache
@@ -41,6 +44,7 @@ from apps.streams.models import (
 )
 from apps.streams.search import StreamerSearch
 from apps.streams.tests.test_game_pages import BASELINES, NUMBERS
+from apps.userlists.models import StreamerInList, UserLabelForListOfStreamers, UserListOfStreamers
 from apps.users.models import User
 
 SITE = "https://example.test"
@@ -125,7 +129,7 @@ class SearchStreamersTests(StreamersTestCase):
             "peak_viewers": 300,
             "avg_viewers": 150,
             "streams": 20,
-            "hours_streamed": 60,
+            "time_streamed": "60 h 0 min",
             "genres": ["Indie"],
             "days_streamed": 2,
             "streamed_days_ago": [0, 1],
@@ -156,6 +160,12 @@ class SearchStreamersTests(StreamersTestCase):
         answer = self._call("search_streamers", game="quiet game")
         self.assertEqual([row["login"] for row in answer["streamers"]], ["quietone"])
         self.assertEqual(answer["game"], {"name": "Quiet Game", "page_url": None})
+
+    def test_the_time_streamed_to_the_minute(self):
+        # The site shows whole hours, rounded down; an AI app gets the minutes too.
+        StreamerSearchStats.objects.filter(host_login="smallone").update(total_duration_seconds=156 * 3600 + 54 * 60 + 59)
+        row = self._call("search_streamers", streamer_size="11-20")["streamers"][0]
+        self.assertEqual((row["login"], row["time_streamed"]), ("smallone", "156 h 54 min"))
 
     def test_pages_and_the_cap(self):
         with mock.patch("apps.mcp.tools.STREAMERS_PAGE_SIZE", 1):
@@ -394,3 +404,184 @@ class GetGameTests(ToolsTestCase):
         self.assertEqual(answer["last_4_weeks"]["streamers"], 3)
         for section in ("streamer_sizes", "languages", "hours_of_day_utc", "streamers_by_week", "its_streamers_also_played"):
             self.assertNotIn(section, answer)
+
+
+class ListsTests(StreamersTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(username="dev")
+        self.other = User.objects.create_user(username="other")
+        self.connection = SimpleNamespace(user=self.user, scope="read lists", client=SimpleNamespace(name="Test App"))
+        self.big = self._streamer("bigstreamer", peak=300, avg=150, streams=20, hours=60, genres=[32], days=[self.today])
+        self.small = self._streamer("smallone", peak=15, avg=8, streams=4, hours=6, genres=[8], language="de")
+
+    def _call(self, tool, **arguments) -> dict:
+        result = tools.call(tool, arguments, self.connection)
+        self.assertFalse(result["isError"], result["content"][0]["text"])
+        return result["structuredContent"]
+
+    def _error(self, tool, **arguments) -> str:
+        result = tools.call(tool, arguments, self.connection)
+        self.assertTrue(result["isError"])
+        return result["content"][0]["text"]
+
+    def _list(self, title, owner=None, profiles=(), **fields):
+        one = UserListOfStreamers.objects.create(owner=owner or self.user, title=title, **fields)
+        for profile in profiles:
+            StreamerInList.objects.create(list_of_streamers=one, streamer_profile=profile)
+        return one
+
+    @staticmethod
+    def _logins(one) -> list:
+        return [entry.streamer_profile.host_login for entry in one.entries.select_related("streamer_profile")]
+
+    def test_making_a_list_with_streamers_by_login_or_link(self):
+        answer = self._call(
+            "create_list", title="  Cozy outreach ", note="For the demo",
+            streamers=["bigstreamer", "https://www.twitch.tv/SmallOne", "@bigstreamer", "nobodyhere", "not a login!"],
+        )
+        made = UserListOfStreamers.objects.get()
+        self.assertEqual(answer, {
+            "id": made.id, "title": "Cozy outreach", "list_url": f"{SITE}/lists/{made.id}", "added": 2,
+            "not_found": ["nobodyhere", "not a login!"], "streamers": 2,
+        })
+        self.assertEqual((made.owner, made.description, made.search_filters), (self.user, "For the demo", {}))
+        self.assertEqual(self._logins(made), ["bigstreamer", "smallone"])
+
+    def test_an_empty_list(self):
+        answer = self._call("create_list", title="Empty")
+        self.assertEqual((answer["added"], answer["streamers"], answer["not_found"]), (0, 0, []))
+
+    def test_a_login_two_profiles_share_is_the_older_ones(self):
+        newer = self._streamer("bigstreamer", peak=1)
+        self._call("create_list", title="Old", streamers=["bigstreamer"])
+        self.assertEqual(list(StreamerInList.objects.values_list("streamer_profile_id", flat=True)), [self.big.id])
+        self.assertGreater(newer.id, self.big.id)
+
+    def test_making_keeps_to_the_sites_limits(self):
+        self.assertEqual(self._error("create_list", title="x" * 33), "title: At most 32 characters.")
+        self.assertEqual(self._error("create_list", title=" "), "title: Give the list a title.")
+        self.assertEqual(self._error("create_list"), "title: Give the list a title.")
+        self.assertEqual(self._error("create_list", title=5), "title must be text.")
+        self.assertEqual(self._error("create_list", title="Long note", note="x" * 513), "note: At most 512 characters.")
+        self.assertIn("streamers must be a list of up to 50", self._error("create_list", title="Many", streamers=["a"] * 51))
+        self.assertFalse(UserListOfStreamers.objects.exists())
+        for number in range(20):
+            self._list(f"list {number}")
+        self.assertEqual(self._error("create_list", title="One more"), "You already have the maximum of 20 lists.")
+
+    def test_making_lists_counts_in_the_sites_bucket(self):
+        with mock.patch.object(tools.ListsThrottle, "rate", "1/hour", create=True):
+            self._call("create_list", title="First")
+            self.assertEqual(
+                self._error("create_list", title="Second"), "Too many lists made: IndieGameBridge allows 1 an hour. Try again later.",
+            )
+        # The key the site counts a signed-in user's saved lists under.
+        self.assertEqual(len(cache.get(f"throttle_userlists_write_{self.user.pk}")), 1)
+        self.assertEqual(UserListOfStreamers.objects.count(), 1)
+
+    def test_adding_to_a_list_by_its_id_or_title(self):
+        one = self._list("Shortlist")
+        answer = self._call("add_to_list", list=one.id, streamers=["bigstreamer"])
+        self.assertEqual(answer, {
+            "id": one.id, "title": "Shortlist", "list_url": f"{SITE}/lists/{one.id}", "added": 1, "already_in_list": 0,
+            "not_found": [], "streamers": 1,
+        })
+        answer = self._call("add_to_list", list=" shortlist", streamers=["bigstreamer", "smallone", "SmallOne", "nobodyhere"])
+        self.assertEqual(
+            (answer["added"], answer["already_in_list"], answer["not_found"], answer["streamers"]), (1, 1, ["nobodyhere"], 2),
+        )
+        self.assertEqual(self._logins(one), ["bigstreamer", "smallone"])
+        self.assertEqual(self._call("add_to_list", list=str(one.id), streamers="smallone")["already_in_list"], 1)
+
+    def test_which_list_is_meant(self):
+        first, second = self._list("Same"), self._list("same")
+        self._list("Theirs", owner=self.other)
+        self.assertIn(
+            f"More than one of your lists is called 'Same' (id {second.id}, made", self._error("add_to_list", list="Same", streamers=["smallone"]),
+        )
+        self.assertEqual(
+            self._error("get_list", list="Nope"),
+            f"You have no list called 'Nope'. Your lists: 'same' (id {second.id}); 'Same' (id {first.id}).",
+        )
+        self.assertIn("list is missing", self._error("get_list"))
+        self.assertIn("list must be the list's id from get_lists, or its title.", self._error("get_list", list=["Same"]))
+        self.assertIn("streamers must be a list of 1 to 50", self._error("add_to_list", list=first.id, streamers=[]))
+        self.assertIn("streamers is missing", self._error("add_to_list", list=first.id))
+
+    def test_another_users_lists_are_never_read_or_changed(self):
+        theirs = self._list("Theirs", owner=self.other, profiles=[self.big])
+        self.assertEqual(self._error("get_list", list=theirs.id), "You have no list with id %d. You have no lists yet: create_list makes one." % theirs.id)
+        self.assertIn("You have no list with id", self._error("add_to_list", list=theirs.id, streamers=["smallone"]))
+        self.assertIn("You have no list called 'Theirs'", self._error("get_list", list="Theirs"))
+        self.assertEqual(self._call("get_lists")["lists"], [])
+        self.assertEqual(self._logins(theirs), ["bigstreamer"])
+
+    def test_an_add_past_the_most_a_list_holds_adds_none(self):
+        one = self._list("Full", profiles=[self.big])
+        with mock.patch("apps.userlists.lists.MAX_STREAMERS_PER_LIST", 1):
+            self.assertEqual(
+                self._error("add_to_list", list=one.id, streamers=["smallone"]),
+                "A list holds at most 1 streamers, and this would bring it to 2.",
+            )
+        self.assertEqual(self._logins(one), ["bigstreamer"])
+
+    def test_reading_the_lists(self):
+        label = UserLabelForListOfStreamers.objects.create(owner=self.user, title="shooters", color="#0072B2")
+        saved = self._list("Saved", profiles=[self.big], search_filters=StreamerSearch({"lang": "en", "peak": "201+"}).explicit_filters())
+        by_hand = self._list("By hand", profiles=[self.big, self.small], description="Mine")
+        by_hand.labels.set([label])
+        answer = self._call("get_lists")
+        self.assertEqual((answer["lists_url"], answer["total"]), (f"{SITE}/dashboard", 2))
+        self.assertEqual(answer["lists"][0], {
+            "id": by_hand.id, "title": "By hand", "note": "Mine", "labels": ["shooters"], "streamers": 2,
+            "created_at": by_hand.created_at.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "saved_from_search": None, "list_url": f"{SITE}/lists/{by_hand.id}",
+        })
+        self.assertEqual(answer["lists"][1]["saved_from_search"]["Language"], "English")
+        self.assertEqual(answer["lists"][1]["saved_from_search"]["Max Viewers"], "201+")
+
+        answer = self._call("get_lists", streamer="https://www.twitch.tv/smallone")
+        self.assertEqual(answer["streamer"], "smallone")
+        self.assertEqual([(one["title"], one["holds_streamer"]) for one in answer["lists"]], [("By hand", True), ("Saved", False)])
+        self.assertIn("IndieGameBridge has no profile for nobodyhere", self._error("get_lists", streamer="nobodyhere"))
+        self.assertEqual(saved.title, answer["lists"][1]["title"])
+
+    def test_reading_a_list(self):
+        gone = self._streamer("gonenow", peak=5)
+        one = self._list("By hand", profiles=[self.big, self.small, gone])
+        one.entries.filter(streamer_profile=gone).update(description="Asked for a key")
+        gone.delete()
+        answer = self._call("get_list", list="By hand")
+        self.assertEqual(
+            (answer["title"], answer["saved_from_search"], answer["language"], answer["total"], answer["page"], answer["pages"]),
+            ("By hand", None, None, 3, 1, 1),
+        )
+        self.assertIn("counted", answer)
+        big, small, removed = answer["streamers"]
+        self.assertEqual((big["login"], big["profile_url"], big["note"]), ("bigstreamer", f"{SITE}/streamers/bigstreamer", ""))
+        # A list made by hand shows each streamer in their main language.
+        self.assertEqual(big["last_4_weeks"]["language"], "English")
+        self.assertEqual(big["last_4_weeks"]["time_streamed"], "60 h 0 min")
+        self.assertEqual((small["last_4_weeks"]["language"], small["last_4_weeks"]["streams"]), ("German", 4))
+        self.assertEqual({key: removed[key] for key in ("removed", "note")}, {"removed": True, "note": "Asked for a key"})
+        self.assertNotIn("login", removed)
+
+    def test_a_list_saved_from_a_search_reads_in_its_language(self):
+        quiet = self._streamer("quietnow", peak=5)
+        StreamerSearchStats.objects.filter(streamer_profile=quiet).delete()
+        one = self._list("Saved", profiles=[self.big, self.small, quiet], search_filters=StreamerSearch({"lang": "en"}).explicit_filters())
+        answer = self._call("get_list", list=one.id)
+        self.assertEqual(answer["language"], "English")
+        big, small, quiet = answer["streamers"]
+        self.assertNotIn("language", big["last_4_weeks"])
+        # No streams in the list's language: their main one, named.
+        self.assertEqual(small["last_4_weeks"]["language"], "German")
+        self.assertIsNone(quiet["last_4_weeks"])
+
+    def test_a_lists_pages(self):
+        one = self._list("Paged", profiles=[self.big, self.small])
+        with mock.patch("apps.userlists.lists.PAGE_SIZE", 1):
+            answer = self._call("get_list", list=one.id, page=2)
+        self.assertEqual((answer["page"], answer["pages"], [row["login"] for row in answer["streamers"]]), (2, 2, ["smallone"]))
+        self.assertIn("page must be a whole number from 1.", self._error("get_list", list=one.id, page=0))

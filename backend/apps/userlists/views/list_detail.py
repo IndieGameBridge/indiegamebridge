@@ -8,10 +8,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.streams.search import PAGE_SIZE, StreamerSearch
+from apps.streams.search import PAGE_SIZE
+from apps.userlists.lists import clean_description, clean_title, list_page
 from apps.userlists.models import UserListOfStreamers
-from apps.userlists.views.lists import clean_description, clean_title
-from core.utils.paging import page_of
 
 
 @method_decorator(csrf_protect, name="dispatch")
@@ -41,22 +40,7 @@ class ListDetailView(APIView):
             owner=request.user,
         )
 
-        streamers_count = list_of_streamers.entries.count()
-        page, pages = page_of(request.GET.get("p"), streamers_count, PAGE_SIZE)
-        offset = (page - 1) * PAGE_SIZE
-        entries = list(
-            list_of_streamers.entries.select_related("streamer_profile")[offset:offset + PAGE_SIZE]
-        )
-        profile_ids = [entry.streamer_profile_id for entry in entries if entry.streamer_profile_id]
-
-        # Empty for a list made by hand: no search to describe, and no search
-        # language to show stats in.
-        search = (
-            StreamerSearch(list_of_streamers.search_filters)
-            if list_of_streamers.search_filters
-            else None
-        )
-        stats = StreamerSearch.stats_for_list(profile_ids, search.filters["lang"] if search else None)
+        one_page = list_page(list_of_streamers, request.GET.get("p"))
 
         return Response({
             "id": list_of_streamers.id,
@@ -67,12 +51,13 @@ class ListDetailView(APIView):
                 for label in list_of_streamers.labels.all()
             ],
             "created_at": list_of_streamers.created_at.isoformat(),
-            "streamers_count": streamers_count,
-            "page": page,
-            "pages": pages,
+            "streamers_count": one_page.streamers_count,
+            "page": one_page.page,
+            "pages": one_page.pages,
             "page_size": PAGE_SIZE,
-            "search": search.describe() if search else [],
-            "entries": [self._entry(entry, stats) for entry in entries],
+            # Empty for a list made by hand: no search to describe.
+            "search": one_page.search.describe() if one_page.search else [],
+            "entries": [self._entry(entry, one_page.stats) for entry in one_page.entries],
         })
 
     def patch(self, request, list_id):
