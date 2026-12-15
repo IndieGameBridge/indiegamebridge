@@ -6,6 +6,7 @@ Covered here:
     narrowing nothing, the form's own values only, its pages and cap, and its rate, counted in
     the site's own bucket;
   - get_streamer reads a streamer's profile by login, "@login" or channel link;
+  - both say when their numbers were counted and which days they cover;
   - search_games reads the Games list as the Games page does: its order, its filters by language,
     size, genre, year and name, its pages, and each game's page address;
   - get_game finds a page by its slug, its address or its game's name, and asks which one when a
@@ -22,6 +23,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from apps.jobs.models import JobRun
 from apps.mcp import tools
 from apps.streams.game_pages import page_content
 from apps.streams.game_search import GameSearch
@@ -174,6 +176,22 @@ class SearchStreamersTests(StreamersTestCase):
         self.assertIn("No game called 'Nothing Like It' is known", self._error("search_streamers", game="Nothing Like It"))
         self.assertIn("Unknown argument 'sort'", self._error("search_streamers", sort="peak"))
 
+    def test_it_says_when_the_search_was_counted_and_which_days(self):
+        self.assertIsNone(self._call("search_streamers")["counted"])
+
+        def run(job, started_at, status):
+            JobRun.objects.create(job=job, started_at=started_at, status=status)
+
+        run("rebuild_search_stats", datetime(2026, 12, 15, 0, 8, 3, tzinfo=dt_timezone.utc), JobRun.Status.SUCCEEDED)
+        # A run still going, or one that failed, hasn't replaced the rows a search reads.
+        run("rebuild_search_stats", datetime(2026, 12, 15, 6, 8, tzinfo=dt_timezone.utc), JobRun.Status.FAILED)
+        run("rebuild_search_stats", datetime(2026, 12, 15, 12, 8, tzinfo=dt_timezone.utc), JobRun.Status.RUNNING)
+        run("rebuild_game_stats", datetime(2026, 12, 15, 14, 8, tzinfo=dt_timezone.utc), JobRun.Status.SUCCEEDED)
+        self.assertEqual(
+            self._call("search_streamers")["counted"],
+            {"at": "2026-12-15T00:08:03Z", "first_day": "2026-11-18", "last_day": "2026-12-15"},
+        )
+
     def test_its_searches_count_in_the_sites_own_bucket(self):
         user = User.objects.create_user(username="dev")
         with mock.patch.object(tools.SearchThrottle, "rate", "1/min", create=True):
@@ -218,8 +236,21 @@ class GetStreamerTests(StreamersTestCase):
         self.assertEqual([window["evening_in"] for window in answer["when_they_stream"]], ["Americas", "Europe & Africa", "Asia & Oceania"])
         self.assertEqual(len(answer["newest_streams"]), 2)
         self.assertEqual((answer["newest_streams"][0]["games"], answer["newest_streams"][0]["peak_viewers"]), (["Hades"], 120))
-        self.assertEqual(answer["streams_in_the_last_4_weeks_listed"], 2)
+        self.assertEqual(answer["newest_streams_about"], "All 2 of their streams in the 28 days.")
         self.assertEqual(answer["months"], [])
+
+    def test_it_says_when_it_was_counted_and_which_days(self):
+        with mock.patch.object(timezone, "now", return_value=datetime(2026, 12, 15, 0, 58, 7, tzinfo=dt_timezone.utc)):
+            answer = self._call("get_streamer", streamer="bigstreamer")
+        self.assertEqual(answer["counted"], {"at": "2026-12-15T00:58:07Z", "first_day": "2026-11-18", "last_day": "2026-12-15"})
+
+    def test_a_short_list_says_how_many_it_holds_of_all(self):
+        with mock.patch("apps.mcp.tools.RECENT_STREAMS", 1):
+            answer = self._call("get_streamer", streamer="bigstreamer")
+        self.assertEqual(len(answer["newest_streams"]), 1)
+        self.assertEqual(answer["newest_streams_about"], "The newest 1 of their 2 streams in the 28 days.")
+        self.assertEqual(tools._newest_about(1, 1), "Their one stream in the 28 days.")
+        self.assertEqual(tools._newest_about(0, 0), "No streams in the 28 days.")
 
     def test_no_profile_or_not_a_login(self):
         self.assertIn("IndieGameBridge has no profile for nobodyhere", self._error("get_streamer", streamer="nobodyhere"))

@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # stateless 2026-07-28 revision tries that first (server/discover), is told which versions these
 # are, and falls back to the handshake.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.1.1"
 
 INSTRUCTIONS = (
     "IndieGameBridge (indiegamebridge.com) shows who streams which games on Twitch, from the streams it collects"

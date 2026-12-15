@@ -10,15 +10,15 @@ streams are spread all through it. So a pass over everyone at once is far cheape
 one in chunks, which read the whole table for each chunk.
 """
 
-from datetime import timedelta
-
 from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.jobs.recording import RecordedCommand
+from apps.streams.recent_days import RECENT_DAYS, recent_start
 
-# Fixed search window: stats summarise each streamer's last 4 weeks.
-WINDOW_DAYS = 28
+# Fixed search window: stats sum up each streamer's last 28 days as their profile counts
+# them, by the UTC day each stream started (apps/streams/recent_days.py).
+WINDOW_DAYS = RECENT_DAYS
 
 # Every (streamer, language) row the window's approved streams make. avg_viewers is
 # rounded as a float, half to even, as Python rounds; genre_ids is the union of the
@@ -38,7 +38,7 @@ FRESH_SQL = """
                (started_at AT TIME ZONE 'UTC')::date - DATE '1970-01-01' AS day,
                extract(epoch FROM started_at)::bigint - 25200 AS shifted_start
         FROM streams_stream
-        WHERE status = 'approved' AND finished_at >= %s
+        WHERE status = 'approved' AND started_at >= %s
     ),
     window_parts AS (
         SELECT streamer_profile_id, language, step %% 3 AS part,
@@ -125,12 +125,13 @@ DELETE_SQL = """
 
 class Command(RecordedCommand):
     help = (
-        "Recompute the StreamerSearchStats read model from every streamer's approved streams of"
-        f" the last {WINDOW_DAYS} days, in one pass, writing only the rows that changed."
+        "Recompute the StreamerSearchStats read model from every streamer's approved streams that"
+        f" started in the last {WINDOW_DAYS} days (UTC, today included), in one pass, writing only"
+        " the rows that changed."
     )
 
     def handle(self, *args, **options):
-        window_start = timezone.now() - timedelta(days=WINDOW_DAYS)
+        window_start = recent_start(timezone.now())
         with transaction.atomic(), connection.cursor() as cur:
             cur.execute(FRESH_SQL, [window_start])
             cur.execute("SELECT count(*) FROM fresh_search_stats")

@@ -49,7 +49,7 @@ The two Steam jobs count every call they make and stop once the calls of the las
 
 ### Read models
 
-Search never scans the streams table, which holds tens of millions of rows. A read model, `StreamerSearchStats`, has one row per streamer and language, summing up their last four weeks: peak and average viewers, hours, streams, the genres and games played and the part of the day holding most of their time. A search is an indexed filter and sort over that table.
+Search never scans the streams table, which holds tens of millions of rows. A read model, `StreamerSearchStats`, has one row per streamer and language, summing up their last four weeks: peak and average viewers, hours, streams, the genres and games played and the part of the day holding most of their time. The four weeks are counted as a profile counts them: the 28 UTC days up to the day of the count, each stream on the day it started. A search is an indexed filter and sort over that table.
 
 - It's rebuilt in one pass every 6 hours. A streamer's streams are spread all through the streams table, so reading it costs about the same for one streamer as for all of them, and one pass beats many smaller ones. Only the rows whose numbers changed are written, and streamers with no recent streams drop out.
 - Genre Trends reads `GenreStats`, rebuilt in one pass once a day. A stream's hours are split across the games it played, by snapshot, and a game's hours count toward each of its genres, so non-game time such as Just Chatting doesn't count.
@@ -60,7 +60,7 @@ Search never scans the streams table, which holds tens of millions of rows. A re
 - The profiles' past months read `StreamerMonthStats`: one row per streamer and month, counted once from the month's archive file. An opt-out deletes a streamer's rows with their profile, so a file rewritten for opt-outs needn't be counted again.
 - Streamer sizes are one set of groups by peak viewers (`apps/streams/size_groups.py`), shared by the home page's chart, the streamer search, the Games pages and the game pages.
 - Public page payloads are pre-rendered into `CachedPage` and served as stored. The home page shows a block per feature, each with a small sample of real data, and headline counts read from the search table.
-- A streamer's profile is computed on its first view and cached for an hour.
+- A streamer's profile is computed on its first view and cached for an hour. Its numbers cover the 28 days its day-by-day chart shows, so the chart's days add up to them.
 
 ### Stream archive
 
@@ -102,6 +102,8 @@ The admin's home page and side menu also show, beside some lists' names, how man
 - `get_streamer` reads a streamer's profile, found by login or channel link;
 - `search_games` is the Games list's search;
 - `get_game` reads a game page, with totals only where the page shows totals only.
+
+The two streamer tools also say when their numbers were counted and which 28 days they cover, since the search's numbers and a profile's are counted at different times.
 
 Each call is recorded in the admin's MCP tool calls, as the searches are: without its user, in sittings, and for a profile without the streamer asked for.
 

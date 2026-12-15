@@ -7,17 +7,14 @@ from django.utils import timezone
 from apps.streams.evening_windows import EVENING_WINDOWS, seconds_by_window
 from apps.streams.languages import COLLECTED_SINCE, LANGUAGE_NAMES, month_label
 from apps.streams.models import ArchivedMonth, Game, Stream, StreamerMonthStats, StreamerProfile, StreamerProfileCache
+from apps.streams.recent_days import RECENT_DAYS, recent_days, recent_start
 
 logger = logging.getLogger(__name__)
 
 
 STREAMER_PROFILE_CACHE_TTL = timedelta(hours=1)
-# The profile lists the streams of the recent window, newest first, up to this many.
+# The profile lists the streams of the recent days, newest first, up to this many.
 STREAMER_PROFILE_STREAMS_LIMIT = 200
-STREAMER_PROFILE_RECENT_WINDOW = timedelta(weeks=4)
-# Number of calendar-day columns in the profile activity chart. Kept equal to the
-# recent window so the chart covers exactly the same 4 weeks as the stats above it.
-STREAMER_PROFILE_DAILY_DAYS = STREAMER_PROFILE_RECENT_WINDOW.days
 
 
 class StreamerProfileStreams:
@@ -36,11 +33,14 @@ class StreamerProfileStreams:
         now = timezone.now()
         cached = StreamerProfileCache.objects.filter(streamer_profile_id=self.profile.id).first()
 
-        # Pre-restructure entries stored a bare list; treat them as stale so the new shape takes over.
+        # Pre-restructure entries stored a bare list, and entries without the time they were
+        # counted at counted the 4 weeks by when each stream ended: both are stale, so the
+        # current shape and count take over.
         fresh_enough = (
             cached
             and (now - cached.refreshed_at) < STREAMER_PROFILE_CACHE_TTL
             and isinstance(cached.content, dict)
+            and "counted_at" in cached.content
         )
 
         if fresh_enough:
@@ -68,10 +68,11 @@ class StreamerProfileStreams:
             streamer_profile_id=self.profile.id,
             status=Stream.Status.APPROVED,
         )
-        recent_cutoff = now - STREAMER_PROFILE_RECENT_WINDOW
-        recent = approved.filter(finished_at__gte=recent_cutoff)
+        # The 28 days the activity chart shows, each stream on the day it started, so the chart's
+        # days add up to the stats; Postgres keeps a week more.
+        recent = approved.filter(started_at__gte=recent_start(now))
 
-        # The 4 weeks the stats cover, as the list's title says; Postgres keeps just a week more.
+        # The streams the stats count, as the list's title says.
         streams = list(
             recent
             .order_by("-finished_at")
@@ -123,6 +124,8 @@ class StreamerProfileStreams:
             stream["language"] = LANGUAGE_NAMES.get(stream["language"], stream["language"])
 
         return {
+            # The days counted end on this one's UTC day; cached, so up to an hour before a read.
+            "counted_at": now.isoformat(),
             "streams": streams,
             "stats": {
                 "recent": {
@@ -296,7 +299,7 @@ class StreamerProfileStreams:
 
     @staticmethod
     def _build_daily(rows, now) -> list[dict]:
-        """Per-calendar-day activity over the recent window, newest day first.
+        """Per-calendar-day activity over the recent days, newest day first.
 
         One entry per UTC day, including days with no streams, so the chart's gaps
         show how regularly the streamer goes live. Newest first because the recent
@@ -304,17 +307,14 @@ class StreamerProfileStreams:
         chart rather than off the end of its horizontal scroll. A stream is attributed
         whole to the day it started on rather than split across midnight - the chart
         answers "did they stream that day", so the start day is the meaningful bucket.
+        The stats count the streams that started on these same days, so the days add
+        up to them.
         """
-        today = now.astimezone(dt_timezone.utc).date()
-        first_day = today - timedelta(days=STREAMER_PROFILE_DAILY_DAYS - 1)
+        _, today = recent_days(now)
 
         buckets: dict[date, dict] = {}
         for row in rows:
             day = row["started_at"].astimezone(dt_timezone.utc).date()
-            # Streams that started before the window but finished inside it fall
-            # outside the labelled days and are dropped.
-            if not (first_day <= day <= today):
-                continue
             bucket = buckets.setdefault(day, {"seconds": 0, "peak": 0, "sum_avg": 0, "streams": 0})
             bucket["seconds"] += row["duration"] or 0
             bucket["peak"] = max(bucket["peak"], row["max_viewers"] or 0)
@@ -322,7 +322,7 @@ class StreamerProfileStreams:
             bucket["streams"] += 1
 
         daily = []
-        for offset in range(STREAMER_PROFILE_DAILY_DAYS):
+        for offset in range(RECENT_DAYS):
             day = today - timedelta(days=offset)
             bucket = buckets.get(day)
             daily.append({

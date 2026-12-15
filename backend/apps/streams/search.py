@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.streams.evening_windows import EVENING_WINDOW_CODES, EVENING_WINDOWS
 from apps.streams.languages import LANGUAGE_NAMES, PAGE_LANGUAGES
 from apps.streams.models import Game, GameGenre, StreamerSearchStats
+from apps.streams.recent_days import RECENT_DAYS
 from apps.streams.size_groups import SIZE_FILTER_VALUES, SIZE_GROUPS_BY_LABEL
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ PAGING_PARAMS = ("p",)
 STATS_FIELDS = ("peak_viewers", "avg_viewers", "total_duration_seconds", "streams_count", "genre_ids", "active_days")
 
 # The days a result's strip shows, as on a profile's chart: today and the 27 before it.
-STRIP_DAYS = 28
+STRIP_DAYS = RECENT_DAYS
 # The stats store a day as days since this one.
 EPOCH = date(1970, 1, 1)
 
@@ -322,7 +323,7 @@ class StreamerSearch:
             genre_names.get(genre_id, "N/A") for genre_id in (row.pop("genre_ids") or [])
         )
         # Stored as real days so a row needn't change as they age; "days ago" is worked out
-        # here. An older day can still be stored: its stream ended inside the window.
+        # here. Between midnight UTC and the next rebuild, the oldest day counted is past the 28.
         today = int(timezone.now().timestamp()) // 86400
         row["days_ago"] = sorted(today - day for day in row.pop("active_days") if today - day < STRIP_DAYS)
         # The UTC date they count back from, so a page can name each day and mark the

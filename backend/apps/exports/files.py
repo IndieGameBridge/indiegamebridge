@@ -61,7 +61,7 @@ class About:
             label = "Saved from" if self.source == Export.Source.LIST else "Search"
             lines.append((label, " · ".join(f"{one['label']}: {one['value']}" for one in self.search), False))
         lines.append(("Open on IndieGameBridge", self.url, True))
-        lines.append(("Stats", f"From each streamer's streams in the {WINDOW_DAYS} days before the export.", False))
+        lines.append(("Stats", f"From the streams each streamer started in the last {WINDOW_DAYS} days, in UTC.", False))
         lines.append(("Days streamed", f"The days of those {WINDOW_DAYS} on which a stream started, in UTC.", False))
         if self.removed_streamers:
             lines.append((

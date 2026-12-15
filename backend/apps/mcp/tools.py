@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from django.db.models import Q
 from rest_framework.throttling import SimpleRateThrottle
 
+from apps.jobs.models import JobRun
 from apps.mcp.access import game_page_url, site_url
 from apps.mcp.models import McpToolCall
 from apps.streams.evening_windows import EVENING_WINDOW_CODES, EVENING_WINDOWS
@@ -34,6 +35,7 @@ from apps.streams.game_search import (
 from apps.streams.languages import ALL_LANGUAGES, LANGUAGE_NAMES, PAGE_LANGUAGES
 from apps.streams.models import Game, GamePage
 from apps.streams.profile import StreamerProfileStreams
+from apps.streams.recent_days import RECENT_DAYS, recent_days
 from apps.streams.search import (
     EVENING_FILTER,
     GAME_FILTER,
@@ -235,6 +237,26 @@ def _game_id(value) -> int:
     raise ToolError(f"No game called {text!r} is known. search_games finds games by name.")
 
 
+def _counted(at: datetime) -> dict:
+    """When a streamer answer's numbers were counted, and the UTC days they cover."""
+    first, last = recent_days(at)
+    return {
+        "at": at.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "first_day": first.isoformat(),
+        "last_day": last.isoformat(),
+    }
+
+
+def _search_counted() -> dict | None:
+    """When the search's numbers were counted: as the newest rebuild that succeeded started, whose
+    rows a search reads until the next one's. None before the first."""
+    started = (
+        JobRun.objects.filter(job="rebuild_search_stats", status=JobRun.Status.SUCCEEDED)
+        .order_by("-started_at").values_list("started_at", flat=True).first()
+    )
+    return _counted(started) if started else None
+
+
 def _streamer_row(row: dict) -> dict:
     login = row["login"]
     return {
@@ -290,6 +312,7 @@ def search_streamers(arguments: dict, user=None) -> dict:
     return {
         "filters": {one["label"]: str(one["value"]) for one in search.describe()},
         "game": {"name": game["name"], "page_url": game_page_url(game["slug"]) if game["slug"] else None} if game else None,
+        "counted": _search_counted(),
         "total": total,
         # More matched than a search pages through, as the site's "Found 10,000" says.
         "capped": search.matches() > total,
@@ -302,17 +325,28 @@ def search_streamers(arguments: dict, user=None) -> dict:
 
 # get_streamer
 
+def _newest_about(shown: int, total: int) -> str:
+    """What a profile's newest_streams holds, so a short list doesn't read as streams missing."""
+    if shown < total:
+        return f"The newest {shown} of their {total:,} streams in the {RECENT_DAYS} days."
+    if total == 1:
+        return f"Their one stream in the {RECENT_DAYS} days."
+    return f"All {total} of their streams in the {RECENT_DAYS} days." if total else f"No streams in the {RECENT_DAYS} days."
+
+
 def _profile_answer(profile, payload: dict) -> dict:
     login = profile.host_login
     stats = payload.get("stats") or {}
     recent = stats.get("recent") or {}
     peak = recent.get("maxv")
     streams = payload.get("streams") or []
+    counted_at = payload.get("counted_at")
     return {
         "login": login,
         "display_name": profile.host_display_name,
         "profile_url": f"{site_url()}/streamers/{login}",
         "twitch_url": TWITCH_CHANNEL_URL.format(login),
+        "counted": _counted(datetime.fromisoformat(counted_at)) if counted_at else None,
         "last_4_weeks": {
             "streams": recent.get("streams", 0),
             "time_streamed": recent.get("duration"),
@@ -349,7 +383,7 @@ def _profile_answer(profile, payload: dict) -> dict:
             }
             for stream in streams[:RECENT_STREAMS]
         ],
-        "streams_in_the_last_4_weeks_listed": len(streams),
+        "newest_streams_about": _newest_about(min(len(streams), RECENT_STREAMS), recent.get("streams", 0)),
     }
 
 
@@ -620,8 +654,10 @@ def definitions() -> list[dict]:
                 " viewer count), their average viewers, how many streams and hours they streamed, the IGDB genres of"
                 " the games they played, a game they played, and the part of the day most of their streaming falls in."
                 " A filter left out narrows nothing. Results run from the highest peak viewers down,"
-                f" {STREAMERS_PAGE_SIZE} to a page, up to {MAX_RESULTS:,}. The numbers are rebuilt every 6 hours."
-                " get_streamer reads a streamer's profile."
+                f" {STREAMERS_PAGE_SIZE} to a page, up to {MAX_RESULTS:,}. The last 4 weeks are {RECENT_DAYS} days, UTC,"
+                " the day of the count included, each stream counted on the day it started. The numbers are counted"
+                " every 6 hours; counted gives when, and the days they cover. get_streamer reads a streamer's"
+                " profile."
             ),
             "inputSchema": {
                 "type": "object",
@@ -674,7 +710,10 @@ def definitions() -> list[dict]:
                 "Read a streamer's profile on IndieGameBridge: their last 4 weeks on Twitch, with their streams, the"
                 " time they streamed and their highest viewer count; the share of their streaming in each part of the"
                 " day, named after where it's evening then; the games and genres they played, with hours and viewers;"
-                " each of the last 28 days; their past months, counted from the archive; and their newest streams."
+                f" each of the last {RECENT_DAYS} days; their past months, counted from the archive; and their newest"
+                f" streams. Its last 4 weeks are those {RECENT_DAYS} days, each stream counted on the day it started, so"
+                " the days add up to them. A profile is counted at most an hour before it's read and the search every"
+                " 6 hours, so the two can differ by the streams between their counted times."
             ),
             "inputSchema": {
                 "type": "object",

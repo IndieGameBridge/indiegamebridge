@@ -62,13 +62,14 @@ class RebuildAndSearchTests(TestCase):
 
     def _make_stream(self, profile, host_stream_id, max_viewers, avg_viewers,
                      duration, language="en", genre_ids=None, days_ago=1, started_at=None, host_game_ids=None):
+        finished_at = timezone.now() - timedelta(days=days_ago)
         return Stream.objects.create(
             streamer_profile=profile,
             host_stream_id=host_stream_id,
             status=Stream.Status.APPROVED,
             language=language,
-            started_at=started_at or datetime(2025, 1, 1, tzinfo=dt_timezone.utc),
-            finished_at=timezone.now() - timedelta(days=days_ago),
+            started_at=started_at or finished_at - timedelta(seconds=duration),
+            finished_at=finished_at,
             snapshots=[],
             max_viewers=max_viewers,
             avg_viewers=avg_viewers,
@@ -137,8 +138,6 @@ class RebuildAndSearchTests(TestCase):
         streamer = self._make_streamer(1, "solo")
         self._started(streamer, 1, datetime(2026, 11, 5, 8, tzinfo=dt_timezone.utc))
         self._started(streamer, 2, datetime(2026, 11, 2, 8, tzinfo=dt_timezone.utc))
-        # Started before the strip's 28 days, but ended inside the rebuild's window.
-        self._started(streamer, 3, datetime(2026, 10, 8, 23, tzinfo=dt_timezone.utc))
 
         with self._clock(2026, 11, 5, 12):
             self._rebuild()
@@ -152,6 +151,20 @@ class RebuildAndSearchTests(TestCase):
         # And the date they count back from.
         self.assertEqual(today_row["today"], "2026-11-05")
         self.assertEqual(next_day_row["today"], "2026-11-06")
+
+    def test_the_28_days_count_each_stream_on_the_day_it_started(self):
+        streamer = self._make_streamer(1, "solo")
+        # The 28 days counted at noon on 5 November begin on 9 October: this one ended inside
+        # them but started the day before, so it isn't counted, as a profile leaves it out.
+        self._started(streamer, 1, datetime(2026, 10, 8, 23, tzinfo=dt_timezone.utc))
+        self._started(streamer, 2, datetime(2026, 10, 9, 0, tzinfo=dt_timezone.utc))
+
+        with self._clock(2026, 11, 5, 12):
+            self._rebuild()
+
+        stats = StreamerSearchStats.objects.get(streamer_profile=streamer)
+        self.assertEqual(stats.streams_count, 1)
+        self.assertEqual(stats.active_days, [self._day(2026, 10, 9)])
 
     def test_days_growing_older_doesnt_rewrite_a_row(self):
         streamer = self._make_streamer(1, "solo")
@@ -208,8 +221,8 @@ class RebuildAndSearchTests(TestCase):
         self.assertTrue(StreamerSearchStats.objects.filter(streamer_profile=streamer).exists())
 
         # Stream ages out of the window; a re-run should drop the stale row.
-        recent.finished_at = timezone.now() - timedelta(days=40)
-        recent.save(update_fields=["finished_at"])
+        recent.started_at = recent.finished_at = timezone.now() - timedelta(days=40)
+        recent.save(update_fields=["started_at", "finished_at"])
         self._rebuild()
 
         self.assertFalse(StreamerSearchStats.objects.filter(streamer_profile=streamer).exists())
