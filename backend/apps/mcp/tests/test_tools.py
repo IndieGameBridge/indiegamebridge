@@ -2,6 +2,10 @@
 
 Covered here:
 
+  - search_streamers runs the site's streamer search: one language, every filter left out
+    narrowing nothing, the form's own values only, its pages and cap, and its rate, counted in
+    the site's own bucket;
+  - get_streamer reads a streamer's profile by login, "@login" or channel link;
   - search_games reads the Games list as the Games page does: its order, its filters by language,
     size, genre, year and name, its pages, and each game's page address;
   - get_game finds a page by its slug, its address or its game's name, and asks which one when a
@@ -16,13 +20,26 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from apps.mcp import tools
 from apps.streams.game_pages import page_content
 from apps.streams.game_search import GameSearch
 from apps.streams.management.commands.rebuild_game_stats import GAME_STATS_CACHE_KEY
-from apps.streams.models import Game, GameGenre, GamePage, GameStats, JsonCache, SteamReading
+from apps.streams.models import (
+    Game,
+    GameGenre,
+    GamePage,
+    GameStats,
+    JsonCache,
+    SteamReading,
+    Stream,
+    StreamerProfile,
+    StreamerSearchStats,
+)
+from apps.streams.search import StreamerSearch
 from apps.streams.tests.test_game_pages import BASELINES, NUMBERS
+from apps.users.models import User
 
 SITE = "https://example.test"
 NEWEST_HOUR = int(datetime(2026, 12, 14, 9, tzinfo=dt_timezone.utc).timestamp()) // 3600
@@ -55,6 +72,159 @@ class ToolsTestCase(TestCase):
         result = tools.call(tool, arguments)
         self.assertTrue(result["isError"])
         return result["content"][0]["text"]
+
+
+class StreamersTestCase(ToolsTestCase):
+    def setUp(self):
+        super().setUp()
+        StreamerSearch.get_filters_config.cache_clear()
+        StreamerSearch._genre_name_map.cache_clear()
+        self.hades = self._game("Hades", [self.indie], 2020)
+        GamePage.objects.create(game=self.hades, slug="hades", streamers=50)
+        self.today = int(timezone.now().timestamp()) // 86400
+
+    def _streamer(self, login, peak, avg=5, streams=8, hours=10, genres=(), games=(), days=(), evening="", language="en"):
+        self.next_id += 1
+        profile = StreamerProfile.objects.create(
+            host=StreamerProfile.Host.TWITCH, host_user_id=500 + self.next_id, host_login=login,
+            host_display_name=login.title(),
+        )
+        StreamerSearchStats.objects.create(
+            streamer_profile=profile, language=language, peak_viewers=peak, avg_viewers=avg,
+            total_duration_seconds=hours * 3600, streams_count=streams, genre_ids=list(genres), game_ids=list(games),
+            active_days=list(days), evening_window=evening, host_login=login, host_display_name=login.title(),
+        )
+        return profile
+
+
+class SearchStreamersTests(StreamersTestCase):
+    def setUp(self):
+        super().setUp()
+        self._streamer("bigstreamer", peak=300, avg=150, streams=20, hours=60, genres=[32],
+                       games=[self.hades.host_game_id], days=[self.today, self.today - 1], evening="europe")
+        self._streamer("smallone", peak=15, avg=8, streams=4, hours=6, genres=[8], days=[self.today - 3],
+                       evening="americas")
+        self._streamer("deutsch", peak=40, avg=20, language="de")
+
+    def _logins(self, **arguments) -> list[str]:
+        return [row["login"] for row in self._call("search_streamers", **arguments)["streamers"]]
+
+    def test_a_language_with_nothing_else_narrowing_it(self):
+        answer = self._call("search_streamers")
+        self.assertEqual(answer["filters"]["Language"], "English")
+        self.assertNotIn("Max Viewers", answer["filters"])
+        self.assertEqual((answer["total"], answer["capped"], answer["page"], answer["pages"]), (2, False, 1, 1))
+        self.assertIsNone(answer["game"])
+        self.assertEqual(answer["streamers"][0], {
+            "login": "bigstreamer",
+            "display_name": "Bigstreamer",
+            "profile_url": f"{SITE}/streamers/bigstreamer",
+            "twitch_url": "https://www.twitch.tv/bigstreamer",
+            "peak_viewers": 300,
+            "avg_viewers": 150,
+            "streams": 20,
+            "hours_streamed": 60,
+            "genres": ["Indie"],
+            "days_streamed": 2,
+            "streamed_days_ago": [0, 1],
+        })
+        self.assertEqual([row["login"] for row in answer["streamers"]], ["bigstreamer", "smallone"])
+
+    def test_the_filters(self):
+        self.assertEqual(self._logins(streamer_size="201+"), ["bigstreamer"])
+        self.assertEqual(self._logins(avg_viewers_min=100), ["bigstreamer"])
+        self.assertEqual(self._logins(avg_viewers_max=10), ["smallone"])
+        self.assertEqual(self._logins(streams_max=4), ["smallone"])
+        self.assertEqual(self._logins(hours_min=50), ["bigstreamer"])
+        self.assertEqual(self._logins(genres=["platform"]), ["smallone"])
+        self.assertEqual(self._logins(evening=["americas", "asia"]), ["smallone"])
+        self.assertEqual(self._logins(language="German"), ["deutsch"])
+        self.assertEqual(self._logins(language="de"), ["deutsch"])
+
+    def test_a_game_by_its_page_its_name_or_its_id(self):
+        for game in ("hades", "Hades", f"{SITE}/game/hades", str(self.hades.host_game_id)):
+            with self.subTest(game=game):
+                answer = self._call("search_streamers", game=game)
+                self.assertEqual([row["login"] for row in answer["streamers"]], ["bigstreamer"])
+                self.assertEqual(answer["game"], {"name": "Hades", "page_url": f"{SITE}/game/hades"})
+                self.assertEqual(answer["filters"]["Game"], "Hades")
+        # A game with no page of its own, by its exact name.
+        quiet = self._game("Quiet Game")
+        self._streamer("quietone", peak=5, games=[quiet.host_game_id])
+        answer = self._call("search_streamers", game="quiet game")
+        self.assertEqual([row["login"] for row in answer["streamers"]], ["quietone"])
+        self.assertEqual(answer["game"], {"name": "Quiet Game", "page_url": None})
+
+    def test_pages_and_the_cap(self):
+        with mock.patch("apps.mcp.tools.STREAMERS_PAGE_SIZE", 1):
+            answer = self._call("search_streamers", page=2)
+        self.assertEqual((answer["page"], answer["pages"], answer["page_size"]), (2, 2, 1))
+        self.assertEqual([row["login"] for row in answer["streamers"]], ["smallone"])
+        with mock.patch("apps.streams.search.MAX_RESULTS", 1):
+            answer = self._call("search_streamers")
+        self.assertEqual((answer["total"], answer["capped"]), (1, True))
+
+    def test_only_the_forms_own_values(self):
+        self.assertIn("avg_viewers_min must be one of: 5, 10, 15, 20, 30", self._error("search_streamers", avg_viewers_min=25))
+        self.assertIn("streams_min must be one of: 1, 2, 3, 4, 8", self._error("search_streamers", streams_min=0))
+        self.assertIn("hours_max must be one of", self._error("search_streamers", hours_max="8"))
+        self.assertIn("evening must be a list of: americas, europe, asia", self._error("search_streamers", evening=["mars"]))
+        self.assertIn("Unknown language 'all'", self._error("search_streamers", language="all"))
+        self.assertIn("Unknown streamer size 'huge'", self._error("search_streamers", streamer_size="huge"))
+        self.assertIn("No game called 'Nothing Like It' is known", self._error("search_streamers", game="Nothing Like It"))
+        self.assertIn("Unknown argument 'sort'", self._error("search_streamers", sort="peak"))
+
+    def test_its_searches_count_in_the_sites_own_bucket(self):
+        user = User.objects.create_user(username="dev")
+        with mock.patch.object(tools.SearchThrottle, "rate", "1/min", create=True):
+            self.assertEqual(len(tools.search_streamers({}, user)["streamers"]), 2)
+            with self.assertRaisesMessage(tools.ToolError, "Too many streamer searches: IndieGameBridge allows 1 a minute."):
+                tools.search_streamers({}, user)
+        # The key the site's search counts a signed-in user's searches under.
+        self.assertEqual(len(cache.get(f"throttle_search_{user.pk}")), 1)
+
+
+class GetStreamerTests(StreamersTestCase):
+    def setUp(self):
+        super().setUp()
+        self.profile = self._streamer("bigstreamer", peak=300)
+        now = timezone.now()
+        for number, (days_ago, viewers) in enumerate(((1, 120), (3, 300)), 1):
+            started = now - timedelta(days=days_ago, hours=3)
+            Stream.objects.create(
+                streamer_profile=self.profile, host_stream_id=9000 + number, status=Stream.Status.APPROVED,
+                language="en", max_viewers=viewers, avg_viewers=viewers // 2, started_at=started,
+                finished_at=started + timedelta(hours=2), duration=7200, host_game_ids=[self.hades.host_game_id],
+                snapshots=[{"g": self.hades.host_game_id, "v": viewers, "t": int(started.timestamp()) + 600}],
+            )
+
+    def test_by_login_at_login_or_channel_link(self):
+        for text in ("bigstreamer", "@BigStreamer", "https://www.twitch.tv/bigstreamer/videos", "twitch.tv/bigstreamer"):
+            with self.subTest(text=text):
+                self.assertEqual(self._call("get_streamer", streamer=text)["login"], "bigstreamer")
+
+    def test_the_answer_holds_what_the_profile_shows(self):
+        answer = self._call("get_streamer", streamer="bigstreamer")
+        self.assertEqual(answer["profile_url"], f"{SITE}/streamers/bigstreamer")
+        self.assertEqual(answer["last_4_weeks"]["streams"], 2)
+        self.assertEqual(answer["last_4_weeks"]["time_streamed"], "4 h 0 min")
+        self.assertEqual((answer["last_4_weeks"]["highest_viewers"]["viewers"], answer["last_4_weeks"]["highest_viewers"]["game"]), (300, "Hades"))
+        self.assertEqual(answer["games"][0], {
+            "name": "Hades", "genres": ["Indie"], "hours": 4.0, "streams": 2, "peak_viewers": 300, "avg_viewers": 210,
+        })
+        self.assertEqual(answer["genres"][0]["genre"], "Indie")
+        self.assertEqual(len(answer["days"]), 28)
+        self.assertEqual(sum(day["streams"] for day in answer["days"]), 2)
+        self.assertEqual([window["evening_in"] for window in answer["when_they_stream"]], ["Americas", "Europe & Africa", "Asia & Oceania"])
+        self.assertEqual(len(answer["newest_streams"]), 2)
+        self.assertEqual((answer["newest_streams"][0]["games"], answer["newest_streams"][0]["peak_viewers"]), (["Hades"], 120))
+        self.assertEqual(answer["streams_in_the_last_4_weeks_listed"], 2)
+        self.assertEqual(answer["months"], [])
+
+    def test_no_profile_or_not_a_login(self):
+        self.assertIn("IndieGameBridge has no profile for nobodyhere", self._error("get_streamer", streamer="nobodyhere"))
+        self.assertIn("isn't a Twitch login or a link to a Twitch channel", self._error("get_streamer", streamer="youtube.com/@x"))
+        self.assertIn("streamer is missing", self._error("get_streamer"))
 
 
 class SearchGamesTests(ToolsTestCase):

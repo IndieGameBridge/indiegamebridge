@@ -8,7 +8,9 @@ Covered here:
     its result;
   - what isn't a request this server takes: a GET, a batch, bad JSON, a version it doesn't speak,
     another site's page;
-  - the rate limit, and a connection's last use.
+  - the rate limit, and a connection's last use;
+  - each tool call's record: without its user, in sittings, without whom a profile was asked
+    for, and none for a user who turned usage tracking off.
 """
 
 import json
@@ -19,11 +21,12 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.mcp.models import McpClient, McpConnection
+from apps.mcp.models import McpClient, McpConnection, McpToolCall
 from apps.mcp.server import PROTOCOL_VERSIONS, McpThrottle
 from apps.mcp.tokens import digest, new_secret
 from apps.streams.game_search import GameSearch
-from apps.users.models import User
+from apps.streams.search import StreamerSearch
+from apps.users.models import AccountSettings, User
 
 API = "https://api.example.test"
 SITE = "https://example.test"
@@ -32,8 +35,9 @@ SITE = "https://example.test"
 @override_settings(API_URL=API, FRONTEND_URL=SITE, MCP_ALLOWED_USERS=["dev"])
 class McpServerTestCase(TestCase):
     def setUp(self):
-        cache.clear()  # the throttle counters live there
+        cache.clear()  # the throttle counters and the sittings live there
         GameSearch.get_filters_config.cache_clear()
+        StreamerSearch.get_filters_config.cache_clear()
         self.user = User.objects.create_user(username="dev")
         self.app = McpClient.objects.create(
             client_id="app", auth_method="none", name="Test App", redirect_uris=["https://app.example.test/callback"],
@@ -136,7 +140,7 @@ class ProtocolTests(McpServerTestCase):
 
     def test_tools_list(self):
         tools = self._result("tools/list")["tools"]
-        self.assertEqual([tool["name"] for tool in tools], ["search_games", "get_game"])
+        self.assertEqual([tool["name"] for tool in tools], ["search_streamers", "get_streamer", "search_games", "get_game"])
         for tool in tools:
             self.assertEqual(tool["inputSchema"]["type"], "object")
             self.assertTrue(tool["annotations"]["readOnlyHint"])
@@ -237,3 +241,45 @@ class LimitTests(McpServerTestCase):
         self._request("ping")
         connection.refresh_from_db()
         self.assertGreaterEqual(connection.last_used_at, first)
+
+
+class RecordTests(McpServerTestCase):
+    def _call(self, name, arguments):
+        return self._result("tools/call", {"name": name, "arguments": arguments})
+
+    def test_each_call_is_recorded_without_its_user(self):
+        self._call("search_games", {"name": "hollow", "language": "en"})
+        call = McpToolCall.objects.get()
+        self.assertEqual((call.tool, call.app, call.arguments), ("search_games", "Test App", {"name": "hollow", "language": "en"}))
+        self.assertEqual((call.results, call.error, call.staff), (0, "", False))
+        self.assertEqual(call.sitting, call.pk)
+        self.assertFalse(any(field.name == "user" for field in McpToolCall._meta.get_fields()))
+
+    def test_calls_close_together_share_a_sitting(self):
+        self._call("search_games", {})
+        self._call("search_games", {"language": "de"})
+        self.assertEqual(len(set(McpToolCall.objects.values_list("sitting", flat=True))), 1)
+        self.assertEqual(McpToolCall.objects.count(), 2)
+
+    def test_what_a_tool_couldnt_answer_is_recorded_with_its_answer(self):
+        result = self._call("search_games", {"language": "xx"})
+        call = McpToolCall.objects.get()
+        self.assertIsNone(call.results)
+        self.assertEqual(call.error, result["content"][0]["text"])
+
+    def test_a_profile_asked_for_keeps_neither_its_login_nor_its_streamer(self):
+        result = self._call("get_streamer", {"streamer": "somebodysecret"})
+        self.assertIn("somebodysecret", result["content"][0]["text"])
+        call = McpToolCall.objects.get()
+        self.assertEqual((call.tool, call.arguments, call.results, call.error), ("get_streamer", {}, None, "No profile by that login"))
+
+    def test_a_user_who_turned_tracking_off(self):
+        AccountSettings.objects.create(user=self.user, allow_tracking=False)
+        self._call("search_games", {})
+        self.assertFalse(McpToolCall.objects.exists())
+
+    def test_a_failed_record_doesnt_cost_the_answer(self):
+        with mock.patch("apps.mcp.tools.McpToolCall.record", side_effect=RuntimeError("down")):
+            with self.assertLogs("apps.mcp.tools", level="ERROR"):
+                result = self._call("search_games", {})
+        self.assertFalse(result["isError"])

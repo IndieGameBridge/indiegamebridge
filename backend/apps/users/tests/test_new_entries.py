@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.contact.models import ContactMessage
 from apps.exports.models import Export
 from apps.jobs.models import JobRun
+from apps.mcp.models import McpToolCall
 from apps.userlists.models import UserListOfStreamers
 from apps.users.models import (
     AdminListVisit,
@@ -37,6 +38,7 @@ COUNTED = {
     "users-gamesearchsnapshot": "users.gamesearchsnapshot",
     "users-streamerlookupsnapshot": "users.streamerlookupsnapshot",
     "users-twitchexclusion": "users.twitchexclusion",
+    "mcp-mcptoolcall": "mcp.mcptoolcall",
 }
 
 
@@ -88,6 +90,7 @@ class NewEntriesTests(TestCase):
         GameSearchSnapshot.objects.create(sitting=1, filters={}, matches=0)
         StreamerLookupSnapshot.objects.create(sitting=1, outcome=StreamerLookupSnapshot.Outcome.FOUND)
         TwitchExclusion.objects.create(twitch_id=123)
+        McpToolCall.objects.create(sitting=1, tool="search_games", app="Claude")
         self.assertEqual(numbers(self.client.get(self.index)), {row: "1" for row in COUNTED})
 
     def test_what_staff_members_do_doesnt_count(self):
@@ -100,6 +103,7 @@ class NewEntriesTests(TestCase):
         SearchSnapshot.objects.create(sitting=1, filters={}, matches=0, staff=True)
         GameSearchSnapshot.objects.create(sitting=1, filters={}, matches=0, staff=True)
         StreamerLookupSnapshot.objects.create(sitting=1, outcome=StreamerLookupSnapshot.Outcome.FOUND, staff=True)
+        McpToolCall.objects.create(sitting=1, tool="search_games", app="Claude", staff=True)
         self.assertEqual(numbers(self.client.get(self.index)), {})
 
     def test_the_side_menu_shows_them_on_other_pages(self):

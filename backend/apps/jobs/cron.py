@@ -88,6 +88,7 @@ JOBS = (
         ("searches", "Streamer search records deleted"),
         ("game_searches", "Game search records deleted"),
         ("streamer_lookups", "Streamer lookup records deleted"),
+        ("mcp_tool_calls", "MCP tool call records deleted"),
     )),
     # Daily: the month files on the 1st, their game history and streamer months, the deletes,
     # and the opt-out cleanup on Mondays. remove_opted_out_from_archive runs that cleanup by

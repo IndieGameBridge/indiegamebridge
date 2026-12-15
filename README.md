@@ -19,8 +19,8 @@ A possible next step is AI-curated streamer lists, built on the personal lists f
 - **Genre Trends** (public): Twitch's game genres compared by streams, streamers and hours streamed over the last four weeks, as a market reference for developers. An overview adds up every language, and each language has a page of its own, which says in a few sentences built from its numbers which genres it favours compared with the other languages, and where Indie stands.
 - **Games** (public): the games streamed most right now, narrowed by streamer size, genre and release year, or found by name. Each game opens a chart of the streams live in every hour of the last four weeks, a line per language, so a streamer can see which hours are quiet, and a game with a page of its own links to it. An overview adds up every language, and each language has a page of its own, which names its most streamed game and the top games that rank far lower in the other languages. A short guide follows the list.
 - **Game pages** (public): a game gets a page at `/game/<name>` once 10 different streamers played it within four weeks, and keeps it. It shows how many streamers played it in the last four weeks, in how many streams and hours; their sizes and languages against indie games (or every game, for the rest); the hours of the day it's streamed; its streamers week by week; and the games its streamers played far more often than streamers in general. It names the game's developers, publishers, platforms and release from IGDB, and its price, reviews and Metacritic score from its Steam store page, with links to both and to its official site. For a game on Steam, it sets its players there against its streams on Twitch, read three times a day in the middle of the evening in the Americas, in Asia & Oceania and in Europe & Africa, by evening and by week. Under that comes its history, month by month since May 2026: streamers, streams, hours played, hours watched and average viewers, for the page languages together and in a table per language. Sentences built from the numbers say what stands out, in both parts, each only where the game's own numbers show it. A page never moves, goes away or leaves search engines' reach: with fewer than 5 streamers it shows totals only, and with none it says when the game was last streamed. Signed-in users open the game's streamers in the search, a language at a time.
-- **MCP server** (early access): an AI app that speaks the Model Context Protocol connects at `/mcp` on the API's address with the user's own IndieGameBridge sign-in, then searches the Games list and reads game pages, with the same numbers and limits as the site. For now only the accounts `MCP_ALLOWED_USERS` names can connect.
-- **Privacy controls:** a streamer can opt out, which erases what was collected about them and keeps them out of future polls and the archive files. Signed-in users can turn off usage tracking, exclude their own streams or delete their account. Searches and streamer lookups are recorded without the user who ran them, and a lookup without the streamer looked up. Sign-in, search, lookup and export records, and contact messages, are deleted after 12 months.
+- **MCP server** (early access): an AI app that speaks the Model Context Protocol connects at `/mcp` on the API's address with the user's own IndieGameBridge sign-in, then searches streamers, reads their profiles, searches the Games list and reads game pages, with the same numbers and limits as the site. For now only the accounts `MCP_ALLOWED_USERS` names can connect.
+- **Privacy controls:** a streamer can opt out, which erases what was collected about them and keeps them out of future polls and the archive files. Signed-in users can turn off usage tracking, exclude their own streams or delete their account. Searches, streamer lookups and the MCP server's tool calls are recorded without the user who ran them, and a lookup, or a profile asked for through the MCP server, without the streamer. Sign-in, search, lookup, tool call and export records, and contact messages, are deleted after 12 months.
 
 ## How it works
 
@@ -42,7 +42,7 @@ The system has two halves: scheduled management commands that **collect and shap
 | `rebuild_genre_stats` | daily | Recomputes the Genre Trends numbers in one pass, before the page is rebuilt. |
 | `refresh_distribution` | every 6 hours | Recomputes the home page's chart of streamers by peak viewers from the search table, right after `rebuild_search_stats` rewrites it. |
 | `update_cached_pages` | hourly | Pre-renders the pages' payloads. Home and Streamers hold real streamers and games, so the hourly run keeps their numbers fresh and takes an opted-out streamer off them within the hour. |
-| `delete_expired_personal_data` | daily | Deletes the sign-in, search, lookup and export records and the contact messages older than 12 months. |
+| `delete_expired_personal_data` | daily | Deletes the sign-in, search, lookup, MCP tool call and export records and the contact messages older than 12 months. |
 | `archive_streams` | daily | Keeps the stream archive: on the 1st, writes the month that just ended to a Parquet file and counts its game history and each streamer's month from it; every day, deletes from Postgres the streams older than 5 weeks, by the ids in their month's file; on Mondays, rewrites the files that still hold streamers who opted out. `remove_opted_out_from_archive` runs that cleanup by hand. |
 
 The two Steam jobs count every call they make and stop once the calls of the last 24 hours, theirs together, reach 80,000, below the 100,000 a day that Valve's Steam Web API terms allow.
@@ -92,11 +92,18 @@ A daily job, `check_updates`, looks for what needs updating. It checks the Pytho
 
 A "Check now" button runs the check again, and an advisory that doesn't apply to the site can be marked so, with the reason. Every admin page shows a line while something is important, the check is two days old, or its newest run failed.
 
-The admin's home page and side menu also show, beside some lists' names, how many entries each list has gained since the staff member last opened it: contact messages, users, logins, streamer and Games searches, streamer lookups, opt-outs, exports and personal lists. Opening the list clears its number, and what staff members do doesn't count.
+The admin's home page and side menu also show, beside some lists' names, how many entries each list has gained since the staff member last opened it: contact messages, users, logins, streamer and Games searches, streamer lookups, MCP tool calls, opt-outs, exports and personal lists. Opening the list clears its number, and what staff members do doesn't count.
 
 ### MCP server
 
-`/mcp` on the API's address is an MCP server: the Streamable HTTP transport, each request answered with one JSON object and no session kept, so any Gunicorn worker takes any message. Its two tools are read-only and answer through the site's own code: `search_games` is the Games list's search, and `get_game` reads a game page, with totals only where the page shows totals only.
+`/mcp` on the API's address is an MCP server: the Streamable HTTP transport, each request answered with one JSON object and no session kept, so any Gunicorn worker takes any message. Its four tools are read-only and answer through the site's own code:
+
+- `search_streamers` is the streamer search, with the form's own filter values, and counts against the same 30 searches a minute as the site's search;
+- `get_streamer` reads a streamer's profile, found by login or channel link;
+- `search_games` is the Games list's search;
+- `get_game` reads a game page, with totals only where the page shows totals only.
+
+Each call is recorded in the admin's MCP tool calls, as the searches are: without its user, in sittings, and for a profile without the streamer asked for.
 
 AI apps sign in to it with OAuth 2.1, as the MCP specification asks:
 
@@ -120,7 +127,7 @@ The pages are home, Genre Trends, Games, the game pages (`/game/<name>`), stream
 - DRF throttles limit request rates, counted in Redis so every Gunicorn worker shares them:
   - 60 requests a minute per logged-out visitor, and 120 per signed-in user;
   - 300 game pages a minute instead, since search engines read them one after another;
-  - 30 searches a minute;
+  - 30 streamer searches a minute, the site's and AI apps' together;
   - 60 list changes and 30 exports an hour;
   - 5 contact messages an hour;
   - 60 MCP messages a minute per user, and 300 MCP sign-in requests an hour per address.
@@ -147,7 +154,7 @@ backend/
   apps/api/          the streamer and game searches, the streamer lookup, the Games chart, the game pages, the distribution and page endpoints
   apps/jobs/         run records and graphs for the scheduled jobs, the Steam calls page and the update check
   apps/contact/      the contact form
-  apps/mcp/          the MCP server, its tools and its OAuth sign-in
+  apps/mcp/          the MCP server, its tools, its OAuth sign-in and the records of its tool calls
 frontend/            the Next.js app
 docs/                design notes for planned features
 ```

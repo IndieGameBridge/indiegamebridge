@@ -30,15 +30,18 @@ logger = logging.getLogger(__name__)
 # stateless 2026-07-28 revision tries that first (server/discover), is told which versions these
 # are, and falls back to the handshake.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 INSTRUCTIONS = (
     "IndieGameBridge (indiegamebridge.com) shows who streams which games on Twitch, from the streams it collects"
     " in 13 broadcast languages, for indie developers looking for streamers and for streamers choosing games."
-    " search_games lists the games streamed most right now or finds games by name; get_game reads a game's page:"
-    " its last 4 weeks on Twitch, its Steam players against its Twitch streams, and its history month by month."
-    " The numbers come from Twitch's API, IGDB and Steam, so IndieGameBridge can't license them for reuse: they're"
-    " for reading. Link to the game pages on indiegamebridge.com when the user wants more."
+    " search_streamers finds streamers in one language by their size, viewers, how much they stream, the genres"
+    " and games they played and when they stream; get_streamer reads a streamer's profile. search_games lists the"
+    " games streamed most right now or finds games by name; get_game reads a game's page: its last 4 weeks on"
+    " Twitch, its Steam players against its Twitch streams, and its history month by month. To find streamers for"
+    " a game, read its page or search for streamers who played it or similar games. The numbers come from Twitch's"
+    " API, IGDB and Steam, so IndieGameBridge can't license them for reuse: they're for reading. Link to the pages"
+    " on indiegamebridge.com when the user wants more."
 )
 
 # JSON-RPC's error codes.
@@ -120,7 +123,7 @@ def _initialize(params: dict) -> dict:
     }
 
 
-def _answer(message: dict) -> dict:
+def _answer(message: dict, connection: McpConnection) -> dict:
     """The answer to one request: its result, or its error."""
     message_id, method = message["id"], message["method"]
     params = message.get("params")
@@ -136,7 +139,7 @@ def _answer(message: dict) -> dict:
         elif method == "tools/list":
             result = {"tools": tools.definitions()}
         elif method == "tools/call":
-            result = tools.call(params.get("name"), params.get("arguments"))
+            result = tools.call(params.get("name"), params.get("arguments"), connection)
         else:
             return _error(message_id, METHOD_NOT_FOUND, f"Method not found: {method}")
     except tools.UnknownTool as exc:
@@ -198,4 +201,4 @@ class McpServerView(View):
         message_id = message["id"]
         if isinstance(message_id, bool) or not isinstance(message_id, (str, int)):
             return _error_response(INVALID_REQUEST, "A request's id must be a string or a whole number.", status=400)
-        return JsonResponse(_answer(message))
+        return JsonResponse(_answer(message, connection))

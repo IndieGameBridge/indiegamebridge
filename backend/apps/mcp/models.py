@@ -1,5 +1,5 @@
-"""The MCP server's sign-in records: the AI apps that registered, each sign-in's one-time code,
-and each user's connected apps with their tokens.
+"""The MCP server's records: the AI apps that registered, each sign-in's one-time code, each
+user's connected apps with their tokens, and the tool calls the apps made.
 
 Tokens, codes and secrets are kept as SHA-256 hashes only, so the database never holds one that
 works.
@@ -7,6 +7,82 @@ works.
 
 from django.conf import settings
 from django.db import models
+
+from apps.users.sittings import record_in_sitting
+
+
+class McpToolCall(models.Model):
+    """One tool call an AI app made for a signed-in user: which tool, from which app, what it
+    asked and how many results it got.
+
+    Kept to see whether and how the MCP server gets used. Like the site's searches, it names no
+    one: a person's calls close together share a sitting (see apps.users.sittings). A streamer's
+    profile looked up keeps neither the login asked for nor the streamer, only whether one was
+    found, as the site's streamer lookups do. The server records each call of a user who allows
+    feature-usage tracking. Deleted after 12 months.
+    """
+
+    sitting = models.PositiveBigIntegerField(
+        help_text="The sitting the call was part of, numbered by its first call.",
+    )
+
+    tool = models.CharField(
+        max_length=50,
+        help_text="The tool called.",
+    )
+
+    app = models.CharField(
+        max_length=100,
+        help_text="The app that called it, by the name it registered with.",
+    )
+
+    arguments = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="What the call asked, as the app sent it; nothing for a streamer's profile.",
+    )
+
+    results = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="How many results a search found, all pages together, or 1 for a page or profile found; empty"
+            " when the tool couldn't answer.",
+    )
+
+    error = models.CharField(
+        max_length=300,
+        blank=True,
+        default="",
+        help_text="What the tool answered instead, when it couldn't answer.",
+    )
+
+    staff = models.BooleanField(
+        default=False,
+        help_text="Whether a staff member's app called it, so the site's own use can be left out.",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        db_index=True,
+        help_text="When the call ran (stored in UTC).",
+    )
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "MCP tool call"
+        verbose_name_plural = "MCP tool calls"
+        indexes = [
+            # A sitting's calls in order: the admin's numbering.
+            models.Index(fields=["sitting", "created_at"], name="mcp_toolcall_sitting_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.tool} @ {self.created_at:%Y-%m-%d %H:%M:%S} UTC"
+
+    @classmethod
+    def record(cls, user, **fields):
+        """Store a call without its user. Every call counts: an app calls a tool on purpose."""
+        return record_in_sitting(cls, "mcp-tool-call", user, **fields)
 
 
 class McpClient(models.Model):

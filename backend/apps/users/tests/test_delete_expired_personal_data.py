@@ -10,17 +10,18 @@ from django.utils import timezone
 
 from apps.contact.models import ContactMessage
 from apps.exports.models import Export
+from apps.mcp.models import McpToolCall
 from apps.users.management.commands.delete_expired_personal_data import RETENTION
 from apps.users.models import GameSearchSnapshot, LoginSnapshot, SearchSnapshot, StreamerLookupSnapshot
 
 User = get_user_model()
 
-MODELS = (LoginSnapshot, ContactMessage, Export, SearchSnapshot, GameSearchSnapshot, StreamerLookupSnapshot)
+MODELS = (LoginSnapshot, ContactMessage, Export, SearchSnapshot, GameSearchSnapshot, StreamerLookupSnapshot, McpToolCall)
 
 # What a run says it deleted, one of each kind.
 ONE_OF_EACH = (
     "1 sign-in records, 1 contact messages, 1 export records, 1 streamer search records, 1 game search records,"
-    " 1 streamer lookup records"
+    " 1 streamer lookup records, 1 MCP tool call records"
 )
 
 
@@ -43,6 +44,7 @@ class DeleteExpiredPersonalDataTests(TestCase):
             SearchSnapshot.objects.create(sitting=1, filters={"lang": "en"}, matches=1),
             GameSearchSnapshot.objects.create(sitting=1, filters={"lang": "all", "name": "hollow"}, matches=2),
             StreamerLookupSnapshot.objects.create(sitting=1, outcome=StreamerLookupSnapshot.Outcome.FOUND),
+            McpToolCall.objects.create(sitting=1, tool="search_games", app="Claude", arguments={}, results=3),
         )
         for record in records:
             # auto_now_add overrides a created_at passed to create(), so backdate after.

@@ -1,10 +1,56 @@
+import json
+from datetime import timezone as dt_timezone
 from urllib.parse import urlsplit
 
 from django.contrib import admin, messages
 from django.db.models import Count, Q
-from django.utils import timezone
+from django.utils import formats, timezone
 
-from apps.mcp.models import McpClient, McpConnection
+from apps.mcp.models import McpClient, McpConnection, McpToolCall
+from apps.users.admin import SittingRecordAdmin
+from core.utils.admin_export import minutes_between, utc_minute
+
+
+@admin.register(McpToolCall)
+class McpToolCallAdmin(SittingRecordAdmin):
+    """The MCP server writes these, one per tool call an AI app makes, for studying whether and how
+    it gets used. A streamer's profile looked up keeps only whether one was found."""
+
+    export_name = "mcp-tool-calls"
+    list_display = ("created_at_utc", "sitting", "tool", "app", "asked", "results", "error", "staff")
+    list_filter = ("tool", "staff")
+
+    @admin.display(description="Called at (UTC)", ordering="created_at")
+    def created_at_utc(self, obj):
+        return formats.date_format(obj.created_at.astimezone(dt_timezone.utc), "DATETIME_FORMAT")
+
+    @admin.display(description="Asked")
+    def asked(self, obj):
+        return "; ".join(f"{name}: {value}" for name, value in obj.arguments.items()) or "-"
+
+    def export_rows(self, size):
+        """The newest calls, each with which call of its sitting it is and how many minutes after
+        the one before; what each asked as JSON."""
+        calls = self.newest_in_sittings(size, "call_in_sitting", "previous_call")
+        header = [
+            "sitting", "called_at_utc", "call_in_sitting", "minutes_since_previous_call", "tool", "app", "arguments",
+            "results", "error", "staff",
+        ]
+        return header, [
+            [
+                call.sitting,
+                utc_minute(call.created_at),
+                call.call_in_sitting,
+                minutes_between(call.previous_call, call.created_at),
+                call.tool,
+                call.app,
+                json.dumps(call.arguments, ensure_ascii=False, sort_keys=True),
+                "" if call.results is None else call.results,
+                call.error,
+                "yes" if call.staff else "no",
+            ]
+            for call in calls
+        ]
 
 
 @admin.register(McpClient)
