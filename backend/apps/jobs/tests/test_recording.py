@@ -65,7 +65,7 @@ class RecordedCommandTests(TestCase):
         self.assertEqual(run.job, "delete_expired_personal_data")
         self.assertEqual(run.counts, {
             "sign_ins": 0, "contact_messages": 0, "exports": 0, "searches": 0, "game_searches": 0, "streamer_lookups": 0,
-            "mcp_tool_calls": 0,
+            "mcp_tool_calls": 0, "mcp_connections": 0,
         })
         self.assertTrue(run.output.startswith("Deleted personal data from before "))
 

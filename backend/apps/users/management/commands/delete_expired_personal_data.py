@@ -4,17 +4,20 @@ Sign-in records, contact messages and export records each tie a person to
 something they did. The records of streamer searches, Games searches, streamer
 lookups and MCP tool calls name no one, but come from the same usage tracking.
 All of them go after 12 months, as the privacy policy promises for the site's.
-Meant for a daily cron: a run with nothing to delete is seven small DELETEs.
+So does a user's connected AI app, 12 months after it was disconnected or its
+sign-in expired unused.
+Meant for a daily cron: a run with nothing to delete is eight small DELETEs.
 """
 
 from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.contact.models import ContactMessage
 from apps.exports.models import Export
 from apps.jobs.recording import RecordedCommand
-from apps.mcp.models import McpToolCall
+from apps.mcp.models import McpConnection, McpToolCall
 from apps.users.models import GameSearchSnapshot, LoginSnapshot, SearchSnapshot, StreamerLookupSnapshot
 
 # The period the privacy policy states; change the two together.
@@ -32,10 +35,19 @@ EXPIRING = (
 )
 
 
+def ended_connections(cutoff):
+    """The connected AI apps that ended before `cutoff`: disconnected then, or left unused until
+    their sign-in expired then."""
+    return McpConnection.objects.filter(
+        Q(revoked_at__lt=cutoff) | Q(revoked_at__isnull=True, refresh_expires_at__lt=cutoff)
+    )
+
+
 class Command(RecordedCommand):
     help = (
         "Delete sign-in records, contact messages, export records and the records of streamer searches,"
-        " Games searches, streamer lookups and MCP tool calls older than 12 months."
+        " Games searches, streamer lookups and MCP tool calls older than 12 months, and the connected AI"
+        " apps that ended more than 12 months ago."
     )
 
     def add_arguments(self, parser):
@@ -48,8 +60,9 @@ class Command(RecordedCommand):
     def handle(self, *args, **options):
         cutoff = timezone.now() - RETENTION
         counts = []
-        for model, label, key in EXPIRING:
-            expired = model.objects.filter(created_at__lt=cutoff)
+        expiring = [(model.objects.filter(created_at__lt=cutoff), label, key) for model, label, key in EXPIRING]
+        expiring.append((ended_connections(cutoff), "ended AI app connections", "mcp_connections"))
+        for expired, label, key in expiring:
             count = expired.count() if options["dry_run"] else expired.delete()[0]
             self.count(**{key: count})
             counts.append(f"{count:,} {label}")

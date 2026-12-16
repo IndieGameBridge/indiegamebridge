@@ -1,5 +1,6 @@
 import { Fragment } from "react/jsx-runtime";
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { getCurrentUser } from "../_lib/auth";
@@ -8,6 +9,7 @@ import { PageHeader, PageFooter, PageFooterContent } from "../_components";
 import { TrackingToggle } from "./_components/TrackingToggle";
 import { ExclusionToggle } from "./_components/ExclusionToggle";
 import { DeleteAccountButton } from "./_components/DeleteAccountButton";
+import { ConnectedApps, ConnectedApp, ConnectedAppsLabels } from "./_components/ConnectedApps";
 
 // Reads auth cookies + live backend data per request, so never prerender at
 // build time (the backend isn't reachable then). Render on demand on the Worker.
@@ -20,6 +22,10 @@ type AccountPageContent = {
     exclusion_label: string;
     exclusion_warning: string;
     exclusion_confirm: string;
+    ai_apps: ConnectedAppsLabels & {
+        title: string;
+        description: string;
+    };
     danger_zone: {
         title: string;
         description: string;
@@ -30,10 +36,26 @@ type AccountPageContent = {
     footer_content: PageFooterContent;
 };
 
+type ConnectedAppsData = {
+    // Whether this account may connect AI apps at all.
+    may_connect: boolean;
+    apps: ConnectedApp[];
+};
+
 export const metadata: Metadata = {
     title: "Account Settings — IndieGameBridge",
     robots: { index: false, follow: false },
 };
+
+// The user's connected AI apps; null when they can't be read, which leaves their section out
+// rather than failing the page.
+async function getConnectedApps(apiBase: string): Promise<ConnectedAppsData | null> {
+    const response = await serverFetch(`${apiBase}/auth/mcp/apps/`, {
+        headers: { cookie: (await cookies()).toString() },
+        cache: "no-store",
+    }).catch(() => null);
+    return response?.ok ? await response.json() : null;
+}
 
 export default async function AccountPage() {
     const user = await getCurrentUser();
@@ -42,13 +64,19 @@ export default async function AccountPage() {
     }
 
     const apiBase = process.env.API_BASE_URL ?? "http://localhost:8000";
-    const response = await serverFetch(`${apiBase}/pages/account/`);
+    const [response, connectedApps] = await Promise.all([
+        serverFetch(`${apiBase}/pages/account/`),
+        getConnectedApps(apiBase),
+    ]);
 
     if (!response.ok) {
         throw new Error(`Failed to load account page content (status ${response.status})`);
     }
 
     const content: AccountPageContent = await response.json();
+    // Only for an account that may connect AI apps or has one connected, and only once the page's
+    // text has the section.
+    const showApps = content.ai_apps && connectedApps && (connectedApps.may_connect || connectedApps.apps.length > 0);
 
     return (
         <Fragment>
@@ -67,6 +95,14 @@ export default async function AccountPage() {
                             <ExclusionToggle initialExcluded={user.is_twitch_excluded} confirmText={content.exclusion_confirm} />
                         </div>
                         <p className="text-sm text-red-600">{content.exclusion_warning}</p>
+
+                        {showApps && (
+                            <div className="mt-24 border-t border-t-gray-400 pt-8">
+                                <h2 className="text-lg font-semibold text-gray-800 mb-4">{content.ai_apps.title}</h2>
+                                <p className="text-sm text-gray-600 mb-8">{content.ai_apps.description}</p>
+                                <ConnectedApps initialApps={connectedApps.apps} labels={content.ai_apps} />
+                            </div>
+                        )}
 
                         <div className="mt-24 border-t border-t-red-300 pt-8">
                             <h2 className="text-lg font-semibold text-red-700 mb-4">{content.danger_zone.title}</h2>

@@ -11,7 +11,7 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
             "description": f"How IndieGameBridge collects, uses, and protects your data.",
             "return_home": f"Return to Home Page",
             "contact_link_text": f"Contact page",
-            "last_updated": f"Last updated: December 4, 2026",
+            "last_updated": f"Last updated: December 17, 2026",
             "intro": f"This Privacy Policy explains what data IndieGameBridge collects, why we"
                 f" collect it, and the choices you have. IndieGameBridge helps indie game"
                 f" developers discover Twitch streamers by aggregating publicly available"
@@ -24,17 +24,26 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                         f" including the Twitch user ID, login and display name, game categories,"
                         f" viewer counts, language, and timestamps. Account data: when you sign in"
                         f" with Twitch, we receive your Twitch user ID, username, and display name"
-                        f" from Twitch. We do not request your email address from Twitch. Usage data:"
+                        f" from Twitch. We do not request your email address from Twitch. Connected AI"
+                        f" apps: when you connect an AI app to IndieGameBridge, such as Claude through"
+                        f" our MCP server, we keep a record of the connection: the app's name as the"
+                        f" app gives it, what you allowed it to do, when you connected it, and when it"
+                        f" last used IndieGameBridge. Its sign-in tokens are stored only as one-way"
+                        f" hashes. Usage data:"
                         f" unless you disable it in your account settings, we record which features"
                         f" you use, to help us improve the service: the streamer searches you run,"
                         f" with their filters and how many streamers they found; the searches you run"
                         f" on the Games page, with their filters, any game name you type, how many"
                         f" games they found and, for a name, the first three of them; your lookups of"
                         f" a streamer on the Home page, each with whether we had that streamer, but"
-                        f" not what you typed or who it was; and the lists and searches you export."
-                        f" Searches and lookups are stored without any link to your account; a"
-                        f" short-lived note, gone within 30 minutes of your last one, groups the ones"
-                        f" you make close together and skips repeated searches. Sign-in records:"
+                        f" not what you typed or who it was; the lists and searches you export; and"
+                        f" the calls a connected AI app makes for you, each with the tool it used, the"
+                        f" app's name, what it asked and how many results it got, but not whom it"
+                        f" looked up or anything about your lists."
+                        f" Searches, lookups and AI app calls are stored without any link to your"
+                        f" account; a short-lived note, gone within 30 minutes of your last one, groups"
+                        f" the ones you make close together and skips a search you repeat on the site's"
+                        f" pages. Sign-in records:"
                         f" under the same setting, each time you sign in we record the time and your"
                         f" IP address, and may look up an approximate location for that address"
                         f" (country, region, and city). Contact messages: when you write to us"
@@ -54,14 +63,17 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                         f" out, their details are removed from the list, but your note on them stays."
                         f" Files you export from a list or a search are copies made at that moment:"
                         f" a streamer's later opt-out removes their data from IndieGameBridge, but"
-                        f" not from files already downloaded.",
+                        f" not from files already downloaded. If you allow it when you connect it, an"
+                        f" AI app can read your lists, your notes included, make new lists and add"
+                        f" streamers to them; it can't delete a list or take a streamer out of one.",
                 },
                 {
                     "heading": f"Legal Basis (GDPR)",
                     "body": f"For users in the EEA and UK, we process publicly available Twitch"
                         f" data on the basis of our legitimate interest in providing a discovery"
-                        f" tool for indie developers. We process your account data to provide the"
-                        f" service you request (account creation and login). Usage analytics and"
+                        f" tool for indie developers. We process your account data, and the records of"
+                        f" the AI apps you connect, to provide the service you request (account"
+                        f" creation, login, and your AI apps' access). Usage analytics and"
                         f" sign-in records are processed on the basis of our legitimate interest in"
                         f" understanding how, and from where, the service is used, and can be"
                         f" disabled at any time in your account settings. Contact messages are"
@@ -84,7 +96,9 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                         f" location, we send its IP address to ipinfo.io. The contact form is"
                         f" protected from bots by Cloudflare Turnstile, and the site is hosted by"
                         f" Cloudflare and DigitalOcean. Some of these services are based in the"
-                        f" United States, so data they handle may be processed there.",
+                        f" United States, so data they handle may be processed there. An AI app you"
+                        f" connect is a service you choose: what IndieGameBridge sends it for you is"
+                        f" then handled under that app's own privacy policy.",
                 },
                 {
                     "heading": f"Your Choices and Rights",
@@ -95,7 +109,9 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                         f" opting out from the opt-out page does not create one. To re-enable"
                         f" collection later, log in with Twitch (which creates an account) and turn"
                         f" tracking back on in your account settings. You can disable feature-usage"
-                        f" analytics in your account settings. You can also permanently delete your"
+                        f" analytics in your account settings. Your account settings also list the AI"
+                        f" apps you connected, and you can disconnect any of them there; a"
+                        f" disconnected app loses access at once. You can also permanently delete your"
                         f" account at any time from your account settings; this removes your account,"
                         f" settings, and Twitch login link, and you can optionally choose to also"
                         f" delete the streams data tied to your Twitch ID at the same time."
@@ -118,8 +134,10 @@ class PrivacyPolicyPageBuilder(BaseCachedPageBuilder):
                         f" data is kept until you delete your account, after which your account,"
                         f" settings, and Twitch login link are removed. Usage and sign-in records"
                         f" are deleted after 12 months, or sooner if you delete your account, except"
-                        f" searches and lookups: they are not linked to your account, so they stay for"
-                        f" the 12 months."
+                        f" searches, lookups and AI app calls: they are not linked to your account, so"
+                        f" they stay for the 12 months. The record of a connected AI app is deleted 12"
+                        f" months after you disconnect it or its sign-in expires unused, or when you"
+                        f" delete your account."
                         f" Contact messages are deleted after 12 months; ask through the contact"
                         f" page if you want yours deleted sooner.",
                 },

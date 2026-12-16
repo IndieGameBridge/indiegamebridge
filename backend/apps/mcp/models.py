@@ -140,7 +140,8 @@ class McpClient(models.Model):
 
 class McpConnection(models.Model):
     """One user's AI app, connected: made when the user allows the app on the sign-in page, and
-    ended by a disconnect.
+    ended by a disconnect, from the user's account page or the admin, or by its sign-in expiring
+    unused. An ended one is deleted 12 months later (delete_expired_personal_data).
 
     It holds the connection's current access and refresh tokens. Each refresh replaces both, and
     the refresh token just replaced is kept, so it can't be used again by someone else unseen.

@@ -1,5 +1,6 @@
 from django.urls import path
 
+from apps.mcp.connections import ConnectedAppsView, ConnectedAppView
 from apps.mcp.oauth import (
     AuthorizationServerMetadataView,
     AuthorizeView,
@@ -24,4 +25,7 @@ urlpatterns = [
     path("oauth/revoke", RevokeView.as_view(), name="mcp-revoke"),
     # Reached on the site's own address, through the frontend's proxy for /auth/.
     path("auth/mcp/authorize/", AuthorizeView.as_view(), name="mcp-authorize"),
+    # The account page's list of the user's connected apps, and disconnecting one.
+    path("auth/mcp/apps/", ConnectedAppsView.as_view(), name="mcp-connected-apps"),
+    path("auth/mcp/apps/<int:connection_id>/", ConnectedAppView.as_view(), name="mcp-connected-app"),
 ]
