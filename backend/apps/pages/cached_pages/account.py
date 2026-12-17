@@ -8,7 +8,7 @@ class AccountPageBuilder(BaseCachedPageBuilder):
     def build_content(self) -> dict:
         return {
             "title": f"Account Settings",
-            "description": f"Manage your tracking preferences and account.",
+            "description": f"Manage your tracking preferences, connected AI apps and account.",
             "tracking_label": f"Allow feature-usage tracking for service improvement",
             "exclusion_label": f"Allow streams tracking for my Twitch ID",
             "exclusion_warning": f"Turning this off removes all streams data tied to your Twitch ID and excludes it from future collection."
@@ -19,6 +19,7 @@ class AccountPageBuilder(BaseCachedPageBuilder):
                 f" The removed data cannot be restored. Continue?",
             # Shown to an account that may connect AI apps, or has one connected.
             "ai_apps": {
+                "how_to": f"How to connect an AI app",
                 "title": f"Connected AI apps",
                 "description": f"AI apps you connected to IndieGameBridge, such as Claude, through its MCP server."
                     f" Each one uses IndieGameBridge as you, in the ways you allowed when you connected it,"

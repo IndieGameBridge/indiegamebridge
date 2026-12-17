@@ -53,12 +53,13 @@ async function gamePages(): Promise<{ slug: string }[]> {
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // Only the indexable public routes. Login, opt-out, and contact are marked
     // noindex (see each page's robots metadata), so they're left out.
-    const [home, streamers, genreTrends, games, privacy, gameRows] = await Promise.all([
+    const [home, streamers, genreTrends, games, privacy, aiApps, gameRows] = await Promise.all([
         pageContent("home"),
         pageContent("streamers"),
         pageContent("genre_trends"),
         pageContent("games"),
         pageContent("privacy"),
+        pageContent("ai_apps"),
         gamePages(),
     ]);
     const genreTrendsModified = lastModified(genreTrends);
@@ -108,6 +109,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
             changeFrequency: "daily" as const,
             priority: 0.6,
         })),
+        {
+            url: `${baseUrl}/ai-apps`,
+            lastModified: lastModified(aiApps),
+            changeFrequency: "monthly",
+            priority: 0.5,
+        },
         {
             url: `${baseUrl}/privacy`,
             lastModified: lastModified(privacy),

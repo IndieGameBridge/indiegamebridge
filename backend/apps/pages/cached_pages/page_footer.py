@@ -30,6 +30,12 @@ class PageFooterBuilder(BaseCachedPageBuilder):
                     "is_internal": 1,
                 },
                 {
+                    "text": "AI apps",
+                    "url": "/ai-apps",
+                    "nofollow": 0,
+                    "is_internal": 1,
+                },
+                {
                     "text": "Privacy Policy",
                     "url": "/privacy",
                     "nofollow": 1,

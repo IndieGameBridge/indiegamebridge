@@ -17,6 +17,8 @@ type PageCopy = {
 type CachedPageContent = PageCopy & {
     language_pages?: (PageCopy & { slug: string })[];
     public_page?: PageCopy;
+    // The AI apps page's: the MCP server's address.
+    address?: { url: string };
 };
 
 // Undefined on any failure, so a line falls back to its plain text rather than the file failing.
@@ -68,13 +70,15 @@ function languageLinks(heading: string, base: string, content: CachedPageContent
  * what each public page shows and where, and what needs a login. Links and descriptions, no data.
  */
 export async function GET() {
-    const [home, streamers, games, genreTrends, gameRows] = await Promise.all([
+    const [home, streamers, games, genreTrends, aiApps, gameRows] = await Promise.all([
         pageContent("home"),
         pageContent("streamers"),
         pageContent("games"),
         pageContent("genre_trends"),
+        pageContent("ai_apps"),
         gamePages(),
     ]);
+    const mcpAddress = aiApps?.address?.url;
     const gameLines = gameRows.length === 0 ? [] : [
         "",
         "### Game pages",
@@ -110,6 +114,7 @@ export async function GET() {
         ),
         link("/games", games?.title ?? "Games", games?.seo_description),
         link("/genre-trends", genreTrends?.title ?? "Genre trends", genreTrends?.seo_description),
+        link("/ai-apps", aiApps?.title ?? "Connect your AI app", aiApps?.seo_description),
         link("/privacy", "Privacy policy"),
         ...languageLinks("Games in each language", "/games", games),
         ...gameLines,
@@ -121,8 +126,12 @@ export async function GET() {
             + " details from IGDB and Steam. They cover the last 4 weeks; the game pages add every past month since"
             + " May 2026.",
         "- Streamer profiles, the full search, lists and exports need a free login with Twitch.",
-        "- There's no public API. The numbers are for reading on these pages: they come from Twitch's API, IGDB"
-            + " and Steam, so IndieGameBridge can't license them for reuse, and no license is given.",
+        `- An AI app can use IndieGameBridge through its MCP server${mcpAddress ? ` at ${mcpAddress}` : ""}, signed`
+            + " in as a user with Twitch: it gets what the site shows that user, within the site's limits. The AI"
+            + " apps page explains how to connect one.",
+        "- There's no public data API. The numbers are for reading, on these pages or in a signed-in user's AI"
+            + " app: they come from Twitch's API, IGDB and Steam, so IndieGameBridge can't license them for reuse,"
+            + " and no license is given.",
         "",
     ];
 

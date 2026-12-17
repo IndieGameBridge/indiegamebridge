@@ -5,6 +5,7 @@ from django.core.management.base import CommandError
 from apps.jobs.recording import RecordedCommand
 from apps.pages.cached_pages import (
     AccountPageBuilder,
+    AiAppsPageBuilder,
     ContactPageBuilder,
     DashboardPageBuilder,
     GamesPageBuilder,
@@ -39,6 +40,7 @@ class Command(RecordedCommand):
         ContactPageBuilder,
         LoginPageBuilder,
         PrivacyPolicyPageBuilder,
+        AiAppsPageBuilder,
     ]
 
     def add_arguments(self, parser):

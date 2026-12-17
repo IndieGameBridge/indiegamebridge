@@ -1,4 +1,5 @@
 from .account import AccountPageBuilder
+from .ai_apps import AiAppsPageBuilder
 from .base import BaseCachedPageBuilder
 from .contact import ContactPageBuilder
 from .dashboard import DashboardPageBuilder
@@ -16,6 +17,7 @@ from .streamers import StreamersPageBuilder
 
 __all__ = [
     "AccountPageBuilder",
+    "AiAppsPageBuilder",
     "BaseCachedPageBuilder",
     "ContactPageBuilder",
     "DashboardPageBuilder",

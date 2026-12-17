@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "../_lib/auth";
 import { serverFetch } from "../_lib/server-fetch";
 import { PageHeader, PageFooter, PageFooterContent } from "../_components";
+import { ProgressLink as Link } from "../_components/ProgressLink";
 import { TrackingToggle } from "./_components/TrackingToggle";
 import { ExclusionToggle } from "./_components/ExclusionToggle";
 import { DeleteAccountButton } from "./_components/DeleteAccountButton";
@@ -25,6 +26,8 @@ type AccountPageContent = {
     ai_apps: ConnectedAppsLabels & {
         title: string;
         description: string;
+        // The link to the AI apps page; absent from text cached before it.
+        how_to?: string;
     };
     danger_zone: {
         title: string;
@@ -99,7 +102,15 @@ export default async function AccountPage() {
                         {showApps && (
                             <div className="mt-24 border-t border-t-gray-400 pt-8">
                                 <h2 className="text-lg font-semibold text-gray-800 mb-4">{content.ai_apps.title}</h2>
-                                <p className="text-sm text-gray-600 mb-8">{content.ai_apps.description}</p>
+                                <p className="text-sm text-gray-600 mb-8">
+                                    {content.ai_apps.description}
+                                    {content.ai_apps.how_to && (
+                                        <Fragment>
+                                            {" "}
+                                            <Link href="/ai-apps" className="text-blue-700 hover:text-blue-500 underline">{content.ai_apps.how_to}</Link>
+                                        </Fragment>
+                                    )}
+                                </p>
                                 <ConnectedApps initialApps={connectedApps.apps} labels={content.ai_apps} />
                             </div>
                         )}
