@@ -10,12 +10,14 @@ Covered here:
   - each window reads its own readings and its own hours;
   - pages sharing a Steam app are listed once, with their streams and viewers added up, under
     the page with the most streams;
-  - the run: rows replaced, its JobRun, and rebuild_game_stats running it when it's done.
+  - the run: rows replaced, its JobRun, and rebuild_game_stats running it when it's done;
+  - reading a list: its pages, the indie games alone, each language's main window, and the API.
 """
 
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -308,14 +310,25 @@ class ReadListTests(UnderStreamedTestCase):
         self._run()
 
     def test_reads_a_list_from_the_top(self):
-        listing = read_list("en", "europe", limit=2)
+        listing = read_list("en", "europe")
 
         self.assertEqual((listing.language, listing.window, listing.indie_only, listing.total), ("en", "europe", False, 3))
-        self.assertEqual([game["slug"] for game in listing.games], ["game-1", "game-2"])
+        self.assertEqual((listing.page, listing.pages, listing.evening.label), (1, 1, "Europe & Africa"))
+        self.assertEqual([game["slug"] for game in listing.games], ["game-1", "game-2", "game-3"])
         self.assertEqual(listing.games[0], {
             "position": 1, "name": "Game 1", "slug": "game-1", "steam_players": 9_000, "streams_per_hour": 0,
             "players_per_stream": 9_000, "twitch_viewers": 50, "indie": False,
         })
+
+    def test_reads_a_list_a_page_at_a_time(self):
+        with mock.patch("apps.streams.under_streamed.LIST_SIZE", 2):
+            first, second, past = (read_list("en", "europe", page=page) for page in (1, 2, 9))
+
+        self.assertEqual((first.page, first.pages, first.total), (1, 2, 3))
+        self.assertEqual([game["slug"] for game in first.games], ["game-1", "game-2"])
+        self.assertEqual((second.page, [game["position"] for game in second.games]), (2, [3]))
+        # A page past the last reads as the last.
+        self.assertEqual((past.page, past.games), (2, second.games))
 
     def test_indie_games_keep_their_place_in_the_whole_list(self):
         listing = read_list("en", "europe", indie_only=True)

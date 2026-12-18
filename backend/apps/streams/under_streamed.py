@@ -36,10 +36,12 @@ from apps.streams.evening_windows import (
     FIRST_BOUNDARY_SECONDS,
     WINDOW_SECONDS,
     WINDOWS_BY_STEP,
+    EveningWindow,
 )
 from apps.streams.game_pages import INDIE_GENRE_ID
 from apps.streams.languages import ALL_LANGUAGES, LANGUAGE_NAMES, PAGE_LANGUAGES, day_month_year
 from apps.streams.models import Game, GameStats, JsonCache, UnderStreamedGame
+from core.utils.paging import page_of
 
 DAYS = 14
 # Every window is 8 hours of each day, so any 14 days hold 112 of its hours.
@@ -208,18 +210,26 @@ def rank(first_hour: int, last_hour: int) -> Ranking:
 
 @dataclass(frozen=True)
 class UnderStreamedList:
-    """One list as the page and the AI apps read it."""
+    """One list as the site and the AI apps read it, LIST_SIZE games at a time."""
 
     language: str
     window: str
     indie_only: bool
     # The games in it: all of them, or the indie ones.
     total: int
-    # The games asked for, from the top: each with its place in the whole list, so an indie game
-    # keeps the number it has among all.
+    # Which LIST_SIZE of them were read, counted from 1, and how many such pages there are.
+    page: int
+    pages: int
+    # The games read: each with its place in the whole list, so an indie game keeps the number it
+    # has among all.
     games: list[dict]
     # When and over which 14 days the lists were counted; None before the first rebuild.
     counted: dict | None
+
+    @property
+    def evening(self) -> EveningWindow:
+        """Its window, with its label and hours."""
+        return next(one for one in EVENING_WINDOWS if one.code == self.window)
 
     @property
     def about(self) -> str | None:
@@ -228,18 +238,17 @@ class UnderStreamedList:
         if self.counted is None:
             return None
         to = datetime.fromisoformat(self.counted["to"])
-        window = next(one for one in EVENING_WINDOWS if one.code == self.window)
         return (
             f"Counted over the {DAYS} days to {to:%H:%M} UTC on {day_month_year(to)}: Steam players at about"
-            f" {(window.start_hour + 4) % 24:02d}:00 UTC each day, and {LANGUAGE_NAMES[self.language]} streams"
-            f" live from {window.start_hour:02d}:00 to {window.end_hour:02d}:00 UTC."
+            f" {(self.evening.start_hour + 4) % 24:02d}:00 UTC each day, and {LANGUAGE_NAMES[self.language]} streams"
+            f" live from {self.evening.start_hour:02d}:00 to {self.evening.end_hour:02d}:00 UTC."
         )
 
 
-def read_list(language: str | None, window: str | None, indie_only: bool = False, *, limit: int = LIST_SIZE,
-              offset: int = 0) -> UnderStreamedList:
-    """A list from the top, `limit` games from `offset`. A language the pages don't offer reads as
-    English, and a window that isn't one as the language's main window."""
+def read_list(language: str | None, window: str | None, indie_only: bool = False, page: int = 1) -> UnderStreamedList:
+    """A list's games, LIST_SIZE to a page, its top ones unless another page is asked for. A
+    language the pages don't offer reads as English, a window that isn't one as the language's
+    main window, and a page past the last as the last."""
     counted = JsonCache.objects.filter(key=CACHE_KEY).values_list("content", flat=True).first()
     if language not in PAGE_LANGUAGES:
         language = DEFAULT_LANGUAGE
@@ -248,6 +257,9 @@ def read_list(language: str | None, window: str | None, indie_only: bool = False
     rows = UnderStreamedGame.objects.filter(language=language, window=window)
     if indie_only:
         rows = rows.filter(indie=True)
+    total = rows.count()
+    page, pages = page_of(page, total, LIST_SIZE)
+    start = (page - 1) * LIST_SIZE
     games = [
         {
             "position": row.position,
@@ -259,8 +271,9 @@ def read_list(language: str | None, window: str | None, indie_only: bool = False
             "twitch_viewers": row.twitch_viewers,
             "indie": row.indie,
         }
-        for row in rows.select_related("game__page").order_by("position")[offset:offset + limit]
+        for row in rows.select_related("game__page").order_by("position")[start:start + LIST_SIZE]
     ]
     return UnderStreamedList(
-        language=language, window=window, indie_only=indie_only, total=rows.count(), games=games, counted=counted,
+        language=language, window=window, indie_only=indie_only, total=total, page=page, pages=pages, games=games,
+        counted=counted,
     )

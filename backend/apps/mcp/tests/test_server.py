@@ -145,8 +145,8 @@ class ProtocolTests(McpServerTestCase):
     def test_tools_list(self):
         tools = self._result("tools/list")["tools"]
         self.assertEqual([tool["name"] for tool in tools], [
-            "search_streamers", "get_streamer", "search_games", "get_game", "get_lists", "get_list", "create_list",
-            "add_to_list",
+            "search_streamers", "get_streamer", "search_games", "get_game", "get_under_streamed_games", "get_lists",
+            "get_list", "create_list", "add_to_list",
         ])
         for tool in tools:
             self.assertEqual(tool["inputSchema"]["type"], "object")

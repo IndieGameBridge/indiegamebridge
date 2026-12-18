@@ -13,9 +13,12 @@ Covered here:
     name matches several;
   - a game page's answer holds what the page shows, the totals only for a game few streamers
     played;
+  - get_under_streamed_games reads the under-streamed games a language and evening at a time, as
+    their page lists them;
   - the lists tools read the user's own lists only, and make and fill them within the site's
     limits, counted in the site's own bucket;
-  - what a tool can't take comes back as its result, marked as an error.
+  - what a tool can't take comes back as its result, marked as an error;
+  - every tool described has its handler and the scope it needs.
 """
 
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
@@ -41,9 +44,11 @@ from apps.streams.models import (
     Stream,
     StreamerProfile,
     StreamerSearchStats,
+    UnderStreamedGame,
 )
 from apps.streams.search import StreamerSearch
 from apps.streams.tests.test_game_pages import BASELINES, NUMBERS
+from apps.streams.under_streamed import CACHE_KEY as UNDER_STREAMED_CACHE_KEY
 from apps.userlists.models import StreamerInList, UserLabelForListOfStreamers, UserListOfStreamers
 from apps.users.models import User
 
@@ -406,6 +411,91 @@ class GetGameTests(ToolsTestCase):
             self.assertNotIn(section, answer)
 
 
+class GetUnderStreamedGamesTests(ToolsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.counted = JsonCache.objects.create(key=UNDER_STREAMED_CACHE_KEY, content={
+            "from": "2026-12-03T20:00:00+00:00", "to": "2026-12-17T20:00:00+00:00",
+            "main_windows": {"en": "americas", "de": "europe"},
+        })
+        self.tower = self._game("Tower", [self.indie])
+        self.empire = self._game("Empire")
+        for game, slug in ((self.tower, "tower"), (self.empire, "empire")):
+            GamePage.objects.create(game=game, slug=slug, streamers=20)
+        self._row("en", "americas", 1, self.empire, players=32_000, streams=3)
+        self._row("en", "americas", 2, self.tower, players=3_000, streams=0.07)
+        self._row("en", "europe", 1, self.tower, players=2_500, streams=0)
+        self._row("de", "europe", 1, self.empire, players=30_000, streams=0.5)
+
+    def _row(self, language, window, position, game, players, streams):
+        UnderStreamedGame.objects.create(
+            game=game, language=language, window=window, position=position, steam_app_id=game.host_game_id,
+            steam_players=players, twitch_viewers=600, streams_per_hour=streams,
+            players_per_stream=round(players / (streams + 1)), indie=self.indie in game.genres.all(),
+        )
+
+    def _names(self, **arguments) -> list[str]:
+        return [game["name"] for game in self._call("get_under_streamed_games", **arguments)["games"]]
+
+    def test_english_in_its_main_evening_when_nothing_is_asked_for(self):
+        answer = self._call("get_under_streamed_games")
+        self.assertEqual(
+            (answer["language"], answer["evening_in"], answer["utc_hours"], answer["indie_only"]),
+            ("English", "Americas", "23:00–07:00 UTC", False),
+        )
+        self.assertEqual(
+            answer["about"],
+            "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam players at about 03:00 UTC each day,"
+            " and English streams live from 23:00 to 07:00 UTC.",
+        )
+        self.assertEqual(answer["list_url"], f"{SITE}/games/under-streamed?lang=en&window=americas")
+        self.assertEqual((answer["total"], answer["page"], answer["pages"], answer["page_size"]), (2, 1, 1, 50))
+        self.assertEqual(answer["games"][0], {
+            "place": 1,
+            "name": "Empire",
+            "indie": False,
+            "steam_players": 32_000,
+            "streams_per_hour": 3,
+            "players_per_stream": 8_000,
+            "twitch_viewers": 600,
+            "page_slug": "empire",
+            "page_url": f"{SITE}/game/empire",
+        })
+        self.assertEqual([game["name"] for game in answer["games"]], ["Empire", "Tower"])
+
+    def test_a_language_and_an_evening(self):
+        self.assertEqual(self._names(language="de"), ["Empire"])
+        self.assertEqual(self._names(language="German", evening="europe"), ["Empire"])
+        self.assertEqual(self._names(language="en", evening="europe"), ["Tower"])
+        self.assertEqual(self._names(language="de", evening="asia"), [])
+
+    def test_indie_games_keep_their_place_in_the_whole_list(self):
+        answer = self._call("get_under_streamed_games", indie_only=True)
+        self.assertEqual([(game["place"], game["name"], game["indie"]) for game in answer["games"]], [(2, "Tower", True)])
+        self.assertEqual((answer["indie_only"], answer["total"]), (True, 1))
+        self.assertEqual(answer["list_url"], f"{SITE}/games/under-streamed?lang=en&window=americas&indie=1")
+
+    def test_its_pages(self):
+        with mock.patch("apps.streams.under_streamed.LIST_SIZE", 1):
+            answer = self._call("get_under_streamed_games", page=2)
+        self.assertEqual((answer["page"], answer["pages"], answer["page_size"], answer["total"]), (2, 2, 1, 2))
+        self.assertEqual([(game["place"], game["name"]) for game in answer["games"]], [(2, "Tower")])
+
+    def test_what_it_cant_take(self):
+        self.assertIn("Unknown language 'all'. Use one of: en, fr", self._error("get_under_streamed_games", language="all"))
+        for evening in ("mars", ["europe"]):
+            self.assertEqual(
+                self._error("get_under_streamed_games", evening=evening), "evening must be one of: americas, europe, asia.",
+            )
+        self.assertEqual(self._error("get_under_streamed_games", indie_only="yes"), "indie_only must be true or false.")
+        self.assertIn("page must be", self._error("get_under_streamed_games", page=0))
+        self.assertIn("Unknown argument 'genres'", self._error("get_under_streamed_games", genres=["Indie"]))
+
+    def test_before_the_games_are_first_counted(self):
+        self.counted.delete()
+        self.assertIn("haven't been counted yet", self._error("get_under_streamed_games"))
+
+
 class ListsTests(StreamersTestCase):
     def setUp(self):
         super().setUp()
@@ -585,3 +675,10 @@ class ListsTests(StreamersTestCase):
             answer = self._call("get_list", list=one.id, page=2)
         self.assertEqual((answer["page"], answer["pages"], [row["login"] for row in answer["streamers"]]), (2, 2, ["smallone"]))
         self.assertIn("page must be a whole number from 1.", self._error("get_list", list=one.id, page=0))
+
+
+class DefinitionsTests(ToolsTestCase):
+    def test_every_tool_described_has_its_handler_and_scope(self):
+        names = [tool["name"] for tool in tools.definitions()]
+        self.assertEqual(names, list(tools.HANDLERS))
+        self.assertEqual(names, list(tools.TOOL_SCOPES))

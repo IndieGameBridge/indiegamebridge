@@ -3,9 +3,9 @@
 Each answers what the site shows the user on the matching page, through the same code, so the
 same rules hold: the streamer search, with its rate and its 10,000 results; a streamer's profile;
 the Games list's search; a game's page, with its totals-only rule for a game few streamers
-played; and the user's own lists of streamers, which an app may also make and add to, within
-the site's limits. An answer is JSON: as text, for apps that read only text, and as structured
-content for those that read it.
+played; the under-streamed games; and the user's own lists of streamers, which an app may also
+make and add to, within the site's limits. An answer is JSON: as text, for apps that read only
+text, and as structured content for those that read it.
 
 The lists tools need the user to have allowed the app their lists, the "lists" scope; the
 others need "read".
@@ -18,7 +18,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone as dt_timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from django.db.models import Q
 from rest_framework.throttling import SimpleRateThrottle
@@ -26,6 +26,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from apps.jobs.models import JobRun
 from apps.mcp.access import LISTS_SCOPE, READ_SCOPE, SCOPES, game_page_url, site_url
 from apps.mcp.models import McpToolCall
+from apps.streams import under_streamed
 from apps.streams.evening_windows import EVENING_WINDOW_CODES, EVENING_WINDOWS
 from apps.streams.game_pages import BASELINE_NAMES, HIDDEN, HIDDEN_HINT, PAGE_MIN_STREAMERS, WEEK_LABELS, page_content
 from apps.streams.game_search import (
@@ -67,6 +68,8 @@ ABILITIES = {
         "Search the Games list: the games streamed most on Twitch right now, or games found by name.",
         "Read game pages: who streamed a game on Twitch in the last 4 weeks, its Steam players against its Twitch"
         " streams, and its month-by-month history.",
+        "Find under-streamed games: many people play them on Steam and few stream them on Twitch, in the language"
+        " and evening you ask about.",
     ),
     LISTS_SCOPE: (
         "Use your lists of streamers: read them with your notes, make new lists and add streamers to them.",
@@ -85,10 +88,10 @@ DAY_CHANGE = (
 
 SIZES = ["any", *(group.label for group in SIZE_GROUPS)]
 
-# A language as the searches take it, by its code or its name: "de" or "German". The Games
-# list also adds every language up; the streamer search takes one.
-STREAMER_LANGUAGES = {code: code for code in PAGE_LANGUAGES} | {LANGUAGE_NAMES[code].lower(): code for code in PAGE_LANGUAGES}
-LANGUAGES = {ALL_LANGUAGES: ALL_LANGUAGES} | STREAMER_LANGUAGES
+# A language as the tools take it, by its code or its name: "de" or "German". The Games list
+# also adds every language up; the streamer search and the under-streamed games take one.
+ONE_LANGUAGE = {code: code for code in PAGE_LANGUAGES} | {LANGUAGE_NAMES[code].lower(): code for code in PAGE_LANGUAGES}
+LANGUAGES = {ALL_LANGUAGES: ALL_LANGUAGES} | ONE_LANGUAGE
 
 # A page's address on the site: /game/<slug>.
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -107,8 +110,9 @@ TWITCH_CHANNEL_URL = "https://www.twitch.tv/{}"
 # How many streamers create_list and add_to_list take at a time: a page of search_streamers.
 STREAMERS_AT_ONCE = STREAMERS_PAGE_SIZE
 
-# The site's page of the user's lists.
+# The site's pages of the user's lists and of the under-streamed games.
 LISTS_PATH = "/dashboard"
+UNDER_STREAMED_PATH = "/games/under-streamed"
 
 
 def abilities(scope: str) -> list[str]:
@@ -192,6 +196,15 @@ def _genres(value) -> list[int]:
     return ids
 
 
+def _one_language(value) -> str:
+    if value is None:
+        return "en"
+    code = ONE_LANGUAGE.get(str(value).strip().lower())
+    if code is None:
+        raise ToolError(f"Unknown language {value!r}. Use one of: {', '.join(PAGE_LANGUAGES)}.")
+    return code
+
+
 def _page_number(value) -> int:
     if value is None:
         return 1
@@ -228,15 +241,6 @@ class ListsThrottle(SiteThrottle):
     """The rate of saving lists, which the site also spends on adding a whole search to a list."""
 
     scope = "userlists_write"
-
-
-def _streamer_language(value) -> str:
-    if value is None:
-        return "en"
-    code = STREAMER_LANGUAGES.get(str(value).strip().lower())
-    if code is None:
-        raise ToolError(f"Unknown language {value!r}. Use one of: {', '.join(PAGE_LANGUAGES)}.")
-    return code
 
 
 def _choice(value, name: str, allowed: list[int], default="any"):
@@ -337,7 +341,7 @@ def search_streamers(arguments: dict, user=None) -> dict:
     ))
     viewers, streams, hours = (_search_values(name, "min_values") for name in ("avg", "streams", "hours"))
     raw = {
-        "lang": _streamer_language(arguments.get("language")),
+        "lang": _one_language(arguments.get("language")),
         "peak": _size(arguments.get("streamer_size")),
         "avgmin": _choice(arguments.get("avg_viewers_min"), "avg_viewers_min", viewers),
         "avgmax": _choice(arguments.get("avg_viewers_max"), "avg_viewers_max", viewers),
@@ -684,6 +688,60 @@ def get_game(arguments: dict, user=None) -> dict:
         raise ToolError("game is missing: give the page's slug from search_games, its address, or the game's name.")
     page = _find_page(_string(arguments["game"], "game"))
     return _page_answer(page, page_content(page))
+
+
+# get_under_streamed_games
+
+def _one_evening(value) -> str | None:
+    """A part of the day by its code; None for the language's main one."""
+    if value is not None and value not in EVENING_WINDOW_CODES:
+        raise ToolError(f"evening must be one of: {', '.join(EVENING_WINDOW_CODES)}.")
+    return value
+
+
+def _flag(value, name: str) -> bool:
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise ToolError(f"{name} must be true or false.")
+    return value
+
+
+def get_under_streamed_games(arguments: dict, user=None) -> dict:
+    _only(arguments, ("language", "evening", "indie_only", "page"))
+    listing = under_streamed.read_list(
+        _one_language(arguments.get("language")), _one_evening(arguments.get("evening")),
+        _flag(arguments.get("indie_only"), "indie_only"), _page_number(arguments.get("page")),
+    )
+    if listing.counted is None:
+        raise ToolError("The under-streamed games haven't been counted yet. They're counted every 6 hours: ask again later.")
+    params = {"lang": listing.language, "window": listing.window} | ({"indie": 1} if listing.indie_only else {})
+    return {
+        "language": LANGUAGE_NAMES[listing.language],
+        "evening_in": listing.evening.label,
+        "utc_hours": listing.evening.utc_hours,
+        "indie_only": listing.indie_only,
+        "about": listing.about,
+        "list_url": f"{site_url()}{UNDER_STREAMED_PATH}?{urlencode(params)}",
+        "total": listing.total,
+        "page": listing.page,
+        "pages": listing.pages,
+        "page_size": under_streamed.LIST_SIZE,
+        "games": [
+            {
+                "place": game["position"],
+                "name": game["name"],
+                "indie": game["indie"],
+                "steam_players": game["steam_players"],
+                "streams_per_hour": game["streams_per_hour"],
+                "players_per_stream": game["players_per_stream"],
+                "twitch_viewers": game["twitch_viewers"],
+                "page_slug": game["slug"],
+                "page_url": game_page_url(game["slug"]),
+            }
+            for game in listing.games
+        ],
+    }
 
 
 # The lists tools: get_lists, get_list, create_list and add_to_list. What names a list or a
@@ -1062,6 +1120,52 @@ def definitions() -> list[dict]:
             "annotations": {"title": "Read a game's page", **READ_ONLY},
         },
         {
+            "name": "get_under_streamed_games",
+            "title": "Find under-streamed games",
+            "description": (
+                "Find games many people play on Steam and few stream on Twitch, in one broadcast language and in the"
+                " evening of one part of the world: for a streamer choosing what to play, since a new stream is easy"
+                " to find in the Twitch directory of a game few others stream. Each game comes with its numbers over"
+                f" the last {under_streamed.DAYS} days: steam_players, how many people played it on Steam in the"
+                " middle of that evening, on the median day, counted worldwide since Steam can't tell their language;"
+                " streams_per_hour, its streams live in the language in an hour of the evening, on average;"
+                " players_per_stream, the players divided by one more than those streams, which orders the list, the"
+                " most first; and twitch_viewers, its viewers in every language collected, at the moments the players"
+                f" were counted. A game is listed with at least {under_streamed.MIN_STEAM_PLAYERS:,} Steam players,"
+                f" {under_streamed.MIN_VIEWERS_PER_THOUSAND_PLAYERS} or more Twitch viewers for every 1,000 of them,"
+                " which keeps out idle games left running while nobody watches, and at most"
+                f" {under_streamed.MAX_STREAMS_PER_HOUR} streams an hour in the language. It also needs a page on"
+                " IndieGameBridge, which get_game reads, and a Steam app. The lists are rebuilt every 6 hours; about"
+                f" says what they cover. {under_streamed.LIST_SIZE} games to a page."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "language": {
+                        "type": "string",
+                        "enum": list(PAGE_LANGUAGES),
+                        "default": under_streamed.DEFAULT_LANGUAGE,
+                        "description": f"The streams' broadcast language, one of {language_names}.",
+                    },
+                    "evening": {
+                        "type": "string",
+                        "enum": list(EVENING_WINDOW_CODES),
+                        "description": f"The part of the day, named after where it's evening then: {evenings}. Left out,"
+                            " it's the one with most of the language's streams of these games.",
+                    },
+                    "indie_only": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Only the games IGDB lists in its Indie genre. Each keeps its place in the whole"
+                            " list.",
+                    },
+                    "page": page_schema(under_streamed.LIST_SIZE, "games"),
+                },
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Find under-streamed games", **READ_ONLY},
+        },
+        {
             "name": "get_lists",
             "title": "Read your lists",
             "description": (
@@ -1161,6 +1265,7 @@ HANDLERS = {
     "get_streamer": get_streamer,
     "search_games": search_games,
     "get_game": get_game,
+    "get_under_streamed_games": get_under_streamed_games,
     "get_lists": get_lists,
     "get_list": get_list,
     "create_list": create_list,
@@ -1173,6 +1278,7 @@ TOOL_SCOPES = {
     "get_streamer": READ_SCOPE,
     "search_games": READ_SCOPE,
     "get_game": READ_SCOPE,
+    "get_under_streamed_games": READ_SCOPE,
     "get_lists": LISTS_SCOPE,
     "get_list": LISTS_SCOPE,
     "create_list": LISTS_SCOPE,
@@ -1195,8 +1301,9 @@ def _result(answer: dict | None, error: str | None = None) -> dict:
 
 
 def _kept_arguments(name: str, arguments: dict) -> dict:
-    """What a call's record keeps of its arguments: everything a search or a game's page was
-    asked with, each text cut to a name's length, and nothing of the other tools'."""
+    """What a call's record keeps of its arguments: everything a search, a game's page or the
+    under-streamed games were asked with, each text cut to a name's length, and nothing of the
+    other tools'."""
     if name in UNKEPT_ARGUMENTS:
         return {}
 

@@ -34,9 +34,9 @@ class AiAppsPageBuilder(BaseCachedPageBuilder):
                 f" with Twitch, and ask about Twitch streamers, games and your lists of streamers.",
             "intro": f"IndieGameBridge has an MCP server, so an AI app that speaks the Model Context Protocol, such as"
                 f" Claude, can use it for you. You sign in with Twitch, allow the app, and then ask in plain words:"
-                f" the app searches streamers and games, reads profiles and game pages, and works with your lists of"
-                f" streamers, with the same numbers and limits as this site. An account is free: it's your Twitch"
-                f" login.",
+                f" the app searches streamers and games, finds games few others stream, reads profiles and game"
+                f" pages, and works with your lists of streamers, with the same numbers and limits as this site. An"
+                f" account is free: it's your Twitch login.",
             "address": {
                 "label": f"The server's address",
                 "url": address,
@@ -82,6 +82,8 @@ class AiAppsPageBuilder(BaseCachedPageBuilder):
                     "heading": f"What you can ask",
                     "items": [
                         f"Which games are streamed most on Twitch right now, according to IndieGameBridge?",
+                        f"I stream in German in the evening. Which indie games do many people play on Steam and few"
+                            f" stream on Twitch, according to IndieGameBridge?",
                         f"Find English streamers with 21–50 peak viewers who played Hades II, and put the top 10"
                             f" into a new IndieGameBridge list called Hades II outreach.",
                         f"Read IndieGameBridge's page for Stardew Valley: who streams it, and how do its Steam"
