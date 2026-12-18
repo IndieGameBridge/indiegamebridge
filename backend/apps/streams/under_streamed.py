@@ -10,9 +10,9 @@ Over the last 14 days, for each game with a page and a Steam app:
 
 A game is listed when
   - at least MIN_STEAM_PLAYERS play it;
-  - people watch it: at the same readings, at least one Twitch viewer, in any language collected,
-    for every 1,000 Steam players. Idle games, left running while nobody watches, fail this, and
-    so do games many play and few watch;
+  - people watch it: at the same readings, at least MIN_VIEWERS_PER_THOUSAND_PLAYERS Twitch
+    viewers, in all the languages collected, for every 1,000 Steam players. Idle games, left
+    running while nobody watches, fail this, and so do games many play and few watch;
   - at most MAX_STREAMS_PER_HOUR of its streams are live in the language in an hour of the
     window, so a new stream would still be seen in its Twitch directory.
 
@@ -50,8 +50,9 @@ WINDOW_HOURS = DAYS * 8
 # left out: it got its page or its Steam app within the 14 days.
 MIN_READINGS = 10
 MIN_STEAM_PLAYERS = 1000
-# Twitch viewers for every 1,000 Steam players.
-MIN_VIEWERS_PER_THOUSAND_PLAYERS = 1
+# Twitch viewers for every 1,000 Steam players. In December 2026 nearly every idle game had under
+# 4, and games some people do watch, such as Hearts of Iron IV, had more.
+MIN_VIEWERS_PER_THOUSAND_PLAYERS = 4
 MAX_STREAMS_PER_HOUR = 10
 
 # How many games of a list the page shows, and an AI app gets at a time.
@@ -234,14 +235,16 @@ class UnderStreamedList:
     @property
     def about(self) -> str | None:
         """What the numbers are: "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam
-        players at about 19:00 UTC each day, and English streams live from 15:00 to 23:00 UTC."."""
+        players and Twitch viewers at about 19:00 UTC each day, and English streams live from 15:00
+        to 23:00 UTC."."""
         if self.counted is None:
             return None
         to = datetime.fromisoformat(self.counted["to"])
         return (
-            f"Counted over the {DAYS} days to {to:%H:%M} UTC on {day_month_year(to)}: Steam players at about"
-            f" {(self.evening.start_hour + 4) % 24:02d}:00 UTC each day, and {LANGUAGE_NAMES[self.language]} streams"
-            f" live from {self.evening.start_hour:02d}:00 to {self.evening.end_hour:02d}:00 UTC."
+            f"Counted over the {DAYS} days to {to:%H:%M} UTC on {day_month_year(to)}: Steam players and Twitch"
+            f" viewers at about {(self.evening.start_hour + 4) % 24:02d}:00 UTC each day, and"
+            f" {LANGUAGE_NAMES[self.language]} streams live from {self.evening.start_hour:02d}:00 to"
+            f" {self.evening.end_hour:02d}:00 UTC."
         )
 
 

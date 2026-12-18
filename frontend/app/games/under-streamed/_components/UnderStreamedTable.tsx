@@ -20,7 +20,7 @@ function foundText(list: UnderStreamedList, labels: UnderStreamedLabels): string
     return labels.found_count.replace("{count}", count(list.total));
 }
 
-const HEAD = "px-3 py-2.5 font-bold align-bottom";
+const HEAD = "px-3 py-2.5 font-bold align-bottom text-balance";
 const NUMBER = "px-3 py-2.5 text-right tabular-nums whitespace-nowrap";
 
 /** One list: what its numbers are, how many games it has, and the top of it, in a table that
@@ -58,6 +58,7 @@ export function UnderStreamedTable({ list, languageLabel, labels }: {
                             <th scope="col" className={`${HEAD} text-right`}>{labels.players_column}</th>
                             <th scope="col" className={`${HEAD} text-right`}>{streamsColumn}</th>
                             <th scope="col" className={`${HEAD} text-right`}>{labels.ratio_column}</th>
+                            <th scope="col" className={`${HEAD} text-right min-w-28`}>{labels.viewers_column}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -82,6 +83,7 @@ export function UnderStreamedTable({ list, languageLabel, labels }: {
                                 <td className={NUMBER}>{count(game.steam_players)}</td>
                                 <td className={NUMBER}>{streams(game.streams_per_hour, labels)}</td>
                                 <td className={`${NUMBER} font-bold`}>{count(game.players_per_stream)}</td>
+                                <td className={NUMBER}>{count(game.twitch_viewers)}</td>
                             </tr>
                         ))}
                     </tbody>

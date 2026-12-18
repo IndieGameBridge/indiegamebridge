@@ -16,7 +16,7 @@ class UnderStreamedPageTests(SimpleTestCase):
         rules = " ".join(self.content["notes"])
 
         self.assertIn("at least 1,000 Steam players", rules)
-        self.assertIn("at least one Twitch viewer for every 1,000 Steam players", rules)
+        self.assertIn("at least 4 Twitch viewers for every 1,000 Steam players", rules)
         self.assertIn("at most 10 of its streams live in the language", rules)
         self.assertIn("only the top 50 of each list are shown", rules)
 
@@ -26,6 +26,12 @@ class UnderStreamedPageTests(SimpleTestCase):
             " Asia & Oceania",
             self.content["notes"][0],
         )
+
+    def test_it_says_the_viewers_are_those_of_every_language(self):
+        # The streams beside them are the list's language's alone.
+        self.assertEqual(self.content["labels"]["viewers_column"], "Twitch viewers, all languages")
+        [note] = [note for note in self.content["notes"] if note.startswith("Twitch viewers:")]
+        self.assertIn("in all 13 languages together", note)
 
     def test_it_offers_every_page_language_and_evening(self):
         form = self.content["choices"]

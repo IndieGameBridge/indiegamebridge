@@ -19,6 +19,8 @@ export type UnderStreamedLabels = {
     // {language} is the list's language: "English streams an hour".
     streams_column: string;
     ratio_column: string;
+    // The viewers are those of every language, unlike the streams.
+    viewers_column: string;
     indie: string;
     // A streams number under a tenth, which one decimal would show as 0.0.
     under_a_tenth: string;

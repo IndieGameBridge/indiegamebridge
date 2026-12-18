@@ -34,11 +34,8 @@ def _windows_sentence() -> str:
 
 
 def _viewers_rule() -> str:
-    """"at least one Twitch viewer for every 1,000 Steam players"."""
-    viewers = "one Twitch viewer" if MIN_VIEWERS_PER_THOUSAND_PLAYERS == 1 else (
-        f"{MIN_VIEWERS_PER_THOUSAND_PLAYERS} Twitch viewers"
-    )
-    return f"at least {viewers} for every 1,000 Steam players"
+    """"at least 4 Twitch viewers for every 1,000 Steam players"."""
+    return f"at least {MIN_VIEWERS_PER_THOUSAND_PLAYERS} Twitch viewers for every 1,000 Steam players"
 
 
 class UnderStreamedPageBuilder(BaseCachedPageBuilder):
@@ -76,6 +73,8 @@ class UnderStreamedPageBuilder(BaseCachedPageBuilder):
                 # {language} is the list's language, as in "English streams an hour".
                 "streams_column": "{language} streams an hour",
                 "ratio_column": "Players per stream",
+                # In every language collected, unlike the streams.
+                "viewers_column": "Twitch viewers, all languages",
                 "indie": "Indie",
                 # A streams number under a tenth, which one decimal would show as 0.0.
                 "under_a_tenth": "under 0.1",
@@ -94,6 +93,9 @@ class UnderStreamedPageBuilder(BaseCachedPageBuilder):
                     f" the same {DAYS} days.",
                 "Players per stream: the Steam players divided by one more than the streams an hour, so that a game"
                     " nobody streams doesn't come first by its players alone.",
+                "Twitch viewers: how many people watched the game on Twitch when its Steam players were read, the"
+                    f" median again. They're counted in all {len(PAGE_LANGUAGES)} languages together, so they show"
+                    " how many watch the game at all, not how many watch it in your language.",
                 f"A game is listed when it has at least {MIN_STEAM_PLAYERS:,} Steam players; {_viewers_rule()},"
                     " which keeps out idle games left running while nobody watches; and at most"
                     f" {MAX_STREAMS_PER_HOUR} of its streams live in the language in an hour of the evening.",

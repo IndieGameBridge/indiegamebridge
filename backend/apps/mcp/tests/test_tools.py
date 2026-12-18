@@ -445,8 +445,8 @@ class GetUnderStreamedGamesTests(ToolsTestCase):
         )
         self.assertEqual(
             answer["about"],
-            "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam players at about 03:00 UTC each day,"
-            " and English streams live from 23:00 to 07:00 UTC.",
+            "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam players and Twitch viewers at about"
+            " 03:00 UTC each day, and English streams live from 23:00 to 07:00 UTC.",
         )
         self.assertEqual(answer["list_url"], f"{SITE}/games/under-streamed?lang=en&window=americas")
         self.assertEqual((answer["total"], answer["page"], answer["pages"], answer["page_size"]), (2, 1, 1, 50))

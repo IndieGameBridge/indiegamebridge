@@ -5,7 +5,7 @@ window against their streams live in that language in the window, over the last 
 Covered here:
 
   - the order: Steam players per stream, counting one stream more than there were;
-  - the rules: 1,000 players, one Twitch viewer for every 1,000 of them, at most 10 streams an
+  - the rules: 1,000 players, 4 Twitch viewers for every 1,000 of them, at most 10 streams an
     hour in the language, and 10 readings in the window;
   - each window reads its own readings and its own hours;
   - pages sharing a Steam app are listed once, with their streams and viewers added up, under
@@ -107,7 +107,7 @@ class RankTests(UnderStreamedTestCase):
         self._readings(streamed, "europe", players=10_000, viewers=50)
         self._streams(streamed, "en", "europe", stream_hours=WINDOW_HOURS)  # 1 an hour
         unstreamed = self._game(200)
-        self._readings(unstreamed, "europe", players=6_000, viewers=20)
+        self._readings(unstreamed, "europe", players=6_000, viewers=30)
         self._run()
 
         first, second = self._list("en", "europe")
@@ -124,7 +124,7 @@ class RankTests(UnderStreamedTestCase):
 
     def test_lists_every_page_language_and_counts_each_ones_streams(self):
         game = self._game(100)
-        self._readings(game, "europe", players=9_000, viewers=30)
+        self._readings(game, "europe", players=9_000, viewers=40)
         self._streams(game, "de", "europe", stream_hours=2 * WINDOW_HOURS)
         self._run()
 
@@ -137,8 +137,8 @@ class RankTests(UnderStreamedTestCase):
 
     def test_each_window_reads_its_own_readings_and_hours(self):
         game = self._game(100)
-        self._readings(game, "europe", players=20_000, viewers=40)
-        self._readings(game, "americas", players=500, viewers=40)
+        self._readings(game, "europe", players=20_000, viewers=100)
+        self._readings(game, "americas", players=500, viewers=100)
         # Streams in the Americas' evening don't count against Europe's.
         self._streams(game, "en", "americas", stream_hours=20 * WINDOW_HOURS)
         self._run()
@@ -150,7 +150,7 @@ class RankTests(UnderStreamedTestCase):
         indie = self._game(100, indie=True)
         other = self._game(200)
         for game in (indie, other):
-            self._readings(game, "asia", players=5_000, viewers=10)
+            self._readings(game, "asia", players=5_000, viewers=20)
         self._run()
 
         self.assertEqual({row.game_id: row.indie for row in self._list("en", "asia")}, {indie.id: True, other.id: False})
@@ -166,12 +166,12 @@ class RuleTests(UnderStreamedTestCase):
 
         self.assertEqual([row.game_id for row in self._list("en", "europe")], [enough.id])
 
-    def test_needs_a_twitch_viewer_for_every_thousand_steam_players(self):
+    def test_needs_four_twitch_viewers_for_every_thousand_steam_players(self):
         # An idle game: many leave it running, few watch it.
         idle = self._game(100)
-        self._readings(idle, "europe", players=50_000, viewers=49)
+        self._readings(idle, "europe", players=50_000, viewers=199)
         watched = self._game(200)
-        self._readings(watched, "europe", players=50_000, viewers=50)
+        self._readings(watched, "europe", players=50_000, viewers=200)
         self._run()
 
         self.assertEqual([row.game_id for row in self._list("en", "europe")], [watched.id])
@@ -188,27 +188,27 @@ class RuleTests(UnderStreamedTestCase):
 
     def test_needs_ten_readings_in_the_window(self):
         new = self._game(100)
-        self._readings(new, "europe", players=8_000, viewers=20, days=9)
+        self._readings(new, "europe", players=8_000, viewers=40, days=9)
         steady = self._game(200)
-        self._readings(steady, "europe", players=8_000, viewers=20, days=10)
+        self._readings(steady, "europe", players=8_000, viewers=40, days=10)
         self._run()
 
         self.assertEqual([row.game_id for row in self._list("en", "europe")], [steady.id])
 
     def test_takes_the_median_reading(self):
         game = self._game(100)
-        self._readings(game, "europe", players=4_000, viewers=10)
+        self._readings(game, "europe", players=4_000, viewers=20)
         # One evening of a big sale or a streamer's raid moves the median nowhere.
         first = SteamReading.objects.filter(game=game).order_by("taken_at").first()
         SteamReading.objects.filter(pk=first.pk).update(steam_players=400_000, twitch_viewers=9_000)
         self._run()
 
         row = self._list("en", "europe")[0]
-        self.assertEqual((row.steam_players, row.twitch_viewers), (4_000, 10))
+        self.assertEqual((row.steam_players, row.twitch_viewers), (4_000, 20))
 
     def test_leaves_out_readings_of_an_app_the_game_no_longer_has(self):
         game = self._game(100)
-        self._readings(game, "europe", players=8_000, viewers=20)
+        self._readings(game, "europe", players=8_000, viewers=40)
         game.steam_app_id = 300
         game.save(update_fields=["steam_app_id"])
         self._run()
@@ -222,22 +222,22 @@ class SharedAppTests(UnderStreamedTestCase):
         remaster = self._game(100)
         for game in (original, remaster):
             # Steam answers once for the app: every page sharing it gets the same players.
-            self._readings(game, "europe", players=60_000, viewers=30)
+            self._readings(game, "europe", players=60_000, viewers=120)
         self._streams(original, "en", "europe", stream_hours=WINDOW_HOURS // 2)
         self._streams(remaster, "en", "europe", stream_hours=WINDOW_HOURS * 3 // 2)
         self._run()
 
         [row] = self._list("en", "europe")
         self.assertEqual(row.game_id, remaster.id)
-        # 0.5 and 1.5 streams an hour add up to 2; 30 viewers on each page, to 60, which passes the
-        # rule that neither page's 30 would.
-        self.assertEqual((row.streams_per_hour, row.players_per_stream, row.twitch_viewers), (2, 20_000, 60))
+        # 0.5 and 1.5 streams an hour add up to 2; 120 viewers on each page, to 240, which passes the
+        # rule that neither page's 120 would.
+        self.assertEqual((row.streams_per_hour, row.players_per_stream, row.twitch_viewers), (2, 20_000, 240))
 
 
 class RunTests(UnderStreamedTestCase):
     def test_replaces_the_rows_and_records_its_run(self):
         game = self._game(100)
-        self._readings(game, "europe", players=3_000, viewers=10)
+        self._readings(game, "europe", players=3_000, viewers=20)
         self._run()
         self._run()
 
@@ -267,7 +267,7 @@ class RunTests(UnderStreamedTestCase):
 class AdminTests(UnderStreamedTestCase):
     def test_lists_one_language_and_window_in_order(self):
         game = self._game(100)
-        self._readings(game, "europe", players=3_000, viewers=10)
+        self._readings(game, "europe", players=3_000, viewers=20)
         self._run()
         admin_user = get_user_model().objects.create_superuser("admin", "admin@example.com", "x")
         self.client.force_login(admin_user)
@@ -284,7 +284,7 @@ class AdminTests(UnderStreamedTestCase):
 class MainWindowTests(UnderStreamedTestCase):
     def test_keeps_each_languages_main_window(self):
         game = self._game(100)
-        self._readings(game, "europe", players=3_000, viewers=10)
+        self._readings(game, "europe", players=3_000, viewers=20)
         self._streams(game, "de", "europe", stream_hours=30)
         self._streams(game, "de", "americas", stream_hours=10)
         self._streams(game, "ja", "asia", stream_hours=5)
@@ -347,8 +347,8 @@ class ReadListTests(UnderStreamedTestCase):
     def test_says_what_the_numbers_are(self):
         self.assertEqual(
             read_list("de", "europe").about,
-            "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam players at about 19:00 UTC each"
-            " day, and German streams live from 15:00 to 23:00 UTC.",
+            "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam players and Twitch viewers at about"
+            " 19:00 UTC each day, and German streams live from 15:00 to 23:00 UTC.",
         )
 
     def test_says_nothing_before_the_first_rebuild(self):
