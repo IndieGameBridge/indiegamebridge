@@ -13,6 +13,7 @@ from apps.streams.models import GamePage
 from apps.streams.profile import StreamerProfileStreams
 from apps.streams.search import PAGE_SIZE as SEARCH_PAGE_SIZE, StreamerSearch
 from apps.streams.streamer_lookup import profile_for_login, twitch_login_from
+from apps.streams.under_streamed import read_list
 from apps.users.authentication import OptionalJWTCookieAuthentication
 from apps.users.models import AccountSettings, GameSearchSnapshot, SearchSnapshot, StreamerLookupSnapshot
 from core.utils.paging import page_of
@@ -206,6 +207,27 @@ class GamePageView(APIView):
         return Response(page_content(page) | {
             "footer_content": footer.content if footer else None,
             "updated_at": page.updated_at.isoformat(),
+        })
+
+
+class UnderStreamedGamesView(APIView):
+    """One list of the under-streamed games: a page language's and evening window's top games, or its
+    indie ones, for /games/under-streamed. Public, like the game pages: it holds numbers of games,
+    nothing about a streamer.
+
+    lang, window and indie=1 pick the list; a language or window the pages don't offer reads as the
+    default, English and the language's main window.
+    """
+
+    def get(self, request):
+        listing = read_list(request.GET.get("lang"), request.GET.get("window"), request.GET.get("indie") == "1")
+        return Response({
+            "language": listing.language,
+            "window": listing.window,
+            "indie": listing.indie_only,
+            "total": listing.total,
+            "about": listing.about,
+            "games": listing.games,
         })
 
 

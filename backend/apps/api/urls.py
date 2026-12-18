@@ -9,6 +9,7 @@ from apps.api.views import (
     StreamerLookupView,
     StreamerSearchView,
     StreamersDistributionView,
+    UnderStreamedGamesView,
 )
 
 
@@ -20,6 +21,7 @@ urlpatterns = [
     path("api/streamers/find/", StreamerLookupView.as_view(), name="streamer-lookup"),
     path("games/", GameSearchView.as_view(), name="game-search"),
     path("games/<int:game_id>/hours/", GameHoursView.as_view(), name="game-hours"),
+    path("games/under-streamed/", UnderStreamedGamesView.as_view(), name="under-streamed-games"),
     path("games/pages/", GamePagesView.as_view(), name="game-pages"),
     path("games/pages/<slug:slug>/", GamePageView.as_view(), name="game-page"),
 ]

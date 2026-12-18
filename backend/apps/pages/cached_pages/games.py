@@ -85,6 +85,11 @@ class GamesPageBuilder(BaseCachedPageBuilder):
                 " language can be nearly empty in another, and the quiet hours are when a stream of it meets the"
                 " fewest competitors.",
             "note": None,
+            # Under the intro on every Games page; a language's page asks for its own language's list.
+            "under_streamed": {
+                "text": "Under-streamed games: the ones many play on Steam and few stream on Twitch",
+                "url": "/games/under-streamed",
+            },
             "language_pages": [
                 self._language_page(code, today, self._standouts(code, top_games.get(code, []), today))
                 for code in PAGE_LANGUAGES

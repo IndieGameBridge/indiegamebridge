@@ -70,10 +70,11 @@ function languageLinks(heading: string, base: string, content: CachedPageContent
  * what each public page shows and where, and what needs a login. Links and descriptions, no data.
  */
 export async function GET() {
-    const [home, streamers, games, genreTrends, aiApps, gameRows] = await Promise.all([
+    const [home, streamers, games, underStreamed, genreTrends, aiApps, gameRows] = await Promise.all([
         pageContent("home"),
         pageContent("streamers"),
         pageContent("games"),
+        pageContent("under_streamed"),
         pageContent("genre_trends"),
         pageContent("ai_apps"),
         gamePages(),
@@ -113,6 +114,7 @@ export async function GET() {
                 + " and shows a sample."].filter(Boolean).join(" "),
         ),
         link("/games", games?.title ?? "Games", games?.seo_description),
+        link("/games/under-streamed", underStreamed?.title ?? "Under-streamed games", underStreamed?.seo_description),
         link("/genre-trends", genreTrends?.title ?? "Genre trends", genreTrends?.seo_description),
         link("/ai-apps", aiApps?.title ?? "Connect your AI app", aiApps?.seo_description),
         link("/privacy", "Privacy policy"),

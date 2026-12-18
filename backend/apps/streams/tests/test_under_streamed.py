@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
@@ -28,7 +29,7 @@ from apps.streams.evening_windows import window_at
 from apps.streams.game_pages import INDIE_GENRE_ID
 from apps.streams.management.commands.rebuild_game_stats import GAME_STATS_CACHE_KEY
 from apps.streams.models import Game, GameGenre, GamePage, GameStats, JsonCache, SteamReading, UnderStreamedGame
-from apps.streams.under_streamed import CACHE_KEY, WINDOW_HOURS
+from apps.streams.under_streamed import CACHE_KEY, WINDOW_HOURS, read_list
 
 # The Games page's newest hour: 19:00 to 20:00 UTC on 17 December. The 14 days counted run from
 # 20:00 on 3 December, so each window has one reading on each of 4-17 December.
@@ -276,3 +277,85 @@ class AdminTests(UnderStreamedTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, game.page.name)
         self.assertContains(response, "Under-streamed games")
+
+
+class MainWindowTests(UnderStreamedTestCase):
+    def test_keeps_each_languages_main_window(self):
+        game = self._game(100)
+        self._readings(game, "europe", players=3_000, viewers=10)
+        self._streams(game, "de", "europe", stream_hours=30)
+        self._streams(game, "de", "americas", stream_hours=10)
+        self._streams(game, "ja", "asia", stream_hours=5)
+        self._run()
+
+        windows = JsonCache.objects.get(key=CACHE_KEY).content["main_windows"]
+        # Polish has no streams: the first window, west to east.
+        self.assertEqual((windows["de"], windows["ja"], windows["pl"]), ("europe", "asia", "americas"))
+
+
+class ReadListTests(UnderStreamedTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()  # the throttle counters live there
+        # 9,000, 8,000 and 7,000 players in Europe's evening; the second game is indie.
+        self.games = []
+        for number in range(3):
+            game = self._game(100 + number, indie=number == 1)
+            self._readings(game, "europe", players=9_000 - number * 1_000, viewers=50)
+            self.games.append(game)
+        # German streams in Europe's evening make it German's main window.
+        self._streams(self.games[0], "de", "europe", stream_hours=WINDOW_HOURS)
+        self._run()
+
+    def test_reads_a_list_from_the_top(self):
+        listing = read_list("en", "europe", limit=2)
+
+        self.assertEqual((listing.language, listing.window, listing.indie_only, listing.total), ("en", "europe", False, 3))
+        self.assertEqual([game["slug"] for game in listing.games], ["game-1", "game-2"])
+        self.assertEqual(listing.games[0], {
+            "position": 1, "name": "Game 1", "slug": "game-1", "steam_players": 9_000, "streams_per_hour": 0,
+            "players_per_stream": 9_000, "twitch_viewers": 50, "indie": False,
+        })
+
+    def test_indie_games_keep_their_place_in_the_whole_list(self):
+        listing = read_list("en", "europe", indie_only=True)
+
+        self.assertEqual(listing.total, 1)
+        self.assertEqual([(game["position"], game["slug"]) for game in listing.games], [(2, "game-2")])
+
+    def test_an_unknown_language_reads_as_english_and_no_window_as_the_main_one(self):
+        english = read_list("xx", None)
+        german = read_list("de", "nowhere")
+
+        # English has no streams here, so its main window is the first, the Americas'.
+        self.assertEqual((english.language, english.window, english.total), ("en", "americas", 0))
+        self.assertEqual((german.language, german.window, german.total), ("de", "europe", 3))
+
+    def test_says_what_the_numbers_are(self):
+        self.assertEqual(
+            read_list("de", "europe").about,
+            "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam players at about 19:00 UTC each"
+            " day, and German streams live from 15:00 to 23:00 UTC.",
+        )
+
+    def test_says_nothing_before_the_first_rebuild(self):
+        JsonCache.objects.filter(key=CACHE_KEY).delete()
+
+        listing = read_list("en", "europe")
+
+        self.assertIsNone(listing.about)
+        self.assertEqual(listing.window, "europe")
+
+    def test_the_api_gives_one_list(self):
+        response = self.client.get("/games/under-streamed/", {"lang": "en", "window": "europe", "indie": "1"})
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual((data["language"], data["window"], data["indie"], data["total"]), ("en", "europe", True, 1))
+        self.assertEqual([game["name"] for game in data["games"]], ["Game 2"])
+        self.assertTrue(data["about"].startswith("Counted over the 14 days to 20:00 UTC"))
+
+    def test_the_api_opens_a_language_on_its_main_window(self):
+        data = self.client.get("/games/under-streamed/", {"lang": "de"}).json()
+
+        self.assertEqual((data["language"], data["window"], data["indie"], data["total"]), ("de", "europe", False, 3))

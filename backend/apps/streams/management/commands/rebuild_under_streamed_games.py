@@ -30,7 +30,7 @@ class Command(RecordedCommand):
         if stats is None:
             raise CommandError("The Games page's hours aren't built yet: run rebuild_game_stats first.")
         first_hour, last_hour = under_streamed.period(stats.content["newest_hour"])
-        lists, readings = under_streamed.rank(first_hour, last_hour)
+        ranking = under_streamed.rank(first_hour, last_hour)
 
         rows = [
             UnderStreamedGame(
@@ -45,7 +45,7 @@ class Command(RecordedCommand):
                 players_per_stream=listed.players_per_stream,
                 indie=listed.indie,
             )
-            for (language, window), entries in lists.items()
+            for (language, window), entries in ranking.lists.items()
             for position, listed in enumerate(entries, start=1)
         ]
         with transaction.atomic():
@@ -56,7 +56,8 @@ class Command(RecordedCommand):
                 defaults={"content": {
                     "from": under_streamed.hour_start(first_hour).isoformat(),
                     "to": under_streamed.hour_start(last_hour + 1).isoformat(),
-                    "readings": readings,
+                    "readings": ranking.readings,
+                    "main_windows": ranking.main_windows,
                     "counted_at": timezone.now().isoformat(),
                 }},
             )

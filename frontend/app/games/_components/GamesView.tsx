@@ -11,6 +11,7 @@ import {
     Standouts,
     StandoutsContent,
 } from "../../_components";
+import { ProgressLink as Link } from "../../_components/ProgressLink";
 import type { CurrentUser } from "../../_lib/auth";
 import { RESULTS_ANCHOR, pageParam } from "../../_lib/paging";
 import { serverFetch } from "../../_lib/server-fetch";
@@ -46,6 +47,7 @@ export type GamesContent = PageCopy & {
     // Missing from a payload cached before they existed: the pages then show without them.
     guide?: GamesGuideCopy;
     faq?: FaqContent;
+    under_streamed?: { text: string; url: string };
     footer_content: PageFooterContent;
 };
 
@@ -147,6 +149,17 @@ export async function GamesView({ content, page, user, searchParams }: {
                 <section className="px-6">
                     <div className="max-w-[1000] mx-auto pt-24 pb-24">
                         <p className="mb-8">{copy.intro}</p>
+                        {/* A language's page opens the list in its own language. */}
+                        {content.under_streamed && (
+                            <p className="mb-8">
+                                <Link
+                                    href={page ? `${content.under_streamed.url}?lang=${page.code}` : content.under_streamed.url}
+                                    className="underline text-blue-700 hover:text-blue-500"
+                                >
+                                    {content.under_streamed.text}
+                                </Link>
+                            </p>
+                        )}
                         {copy.note && (
                             <p className="mb-8 text-sm border-l-4 border-gray-300 pl-4">{copy.note}</p>
                         )}

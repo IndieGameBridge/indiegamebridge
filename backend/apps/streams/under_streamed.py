@@ -20,6 +20,8 @@ Each list runs from the most Steam players per stream, counting one stream more 
 so that a game nobody streams doesn't come first by its players alone. Pages that share a Steam
 app, such as a game and its remaster, are listed once, with their streams added up, under the
 page with the most streams in that window.
+
+The page and the AI apps read the lists with read_list.
 """
 
 from collections import defaultdict
@@ -28,10 +30,16 @@ from datetime import datetime, timezone as dt_timezone
 
 from django.db import connection
 
-from apps.streams.evening_windows import FIRST_BOUNDARY_SECONDS, WINDOW_SECONDS, WINDOWS_BY_STEP
+from apps.streams.evening_windows import (
+    EVENING_WINDOW_CODES,
+    EVENING_WINDOWS,
+    FIRST_BOUNDARY_SECONDS,
+    WINDOW_SECONDS,
+    WINDOWS_BY_STEP,
+)
 from apps.streams.game_pages import INDIE_GENRE_ID
-from apps.streams.languages import ALL_LANGUAGES, PAGE_LANGUAGES
-from apps.streams.models import Game, GameStats
+from apps.streams.languages import ALL_LANGUAGES, LANGUAGE_NAMES, PAGE_LANGUAGES, day_month_year
+from apps.streams.models import Game, GameStats, JsonCache, UnderStreamedGame
 
 DAYS = 14
 # Every window is 8 hours of each day, so any 14 days hold 112 of its hours.
@@ -44,7 +52,12 @@ MIN_STEAM_PLAYERS = 1000
 MIN_VIEWERS_PER_THOUSAND_PLAYERS = 1
 MAX_STREAMS_PER_HOUR = 10
 
-# Where rebuild_under_streamed_games keeps the 14 days it counted and each window's readings.
+# How many games of a list the page shows, and an AI app gets at a time.
+LIST_SIZE = 50
+DEFAULT_LANGUAGE = "en"
+
+# Where rebuild_under_streamed_games keeps the 14 days it counted, each window's readings and each
+# language's main window.
 CACHE_KEY = "under_streamed_games"
 
 # Counted in 8-hour steps from 07:00 UTC, a moment's step number modulo 3 is its window's index
@@ -98,6 +111,17 @@ class Listed:
     indie: bool
 
 
+@dataclass(frozen=True)
+class Ranking:
+    # Every list, keyed by (language, window code), each in its order.
+    lists: dict[tuple[str, str], list[Listed]]
+    # The readings each window had in the 14 days.
+    readings: dict[str, int]
+    # Each language's main window: the one its streams of these games filled most, where a list
+    # opens when no window is asked for.
+    main_windows: dict[str, str]
+
+
 def period(newest_hour: int) -> tuple[int, int]:
     """The 14 days counted, as their first and last whole hour since the Unix epoch: the 14 days
     of the Games page's hours that end with its newest hour."""
@@ -112,9 +136,7 @@ def _window(step) -> str:
     return WINDOWS_BY_STEP[int(step)].code
 
 
-def rank(first_hour: int, last_hour: int) -> tuple[dict[tuple[str, str], list[Listed]], dict[str, int]]:
-    """Every list, keyed by (language, window code), each in its order; and the readings each
-    window had in the 14 days."""
+def rank(first_hour: int, last_hour: int) -> Ranking:
     params = {
         "boundary": FIRST_BOUNDARY_SECONDS,
         "window_seconds": WINDOW_SECONDS,
@@ -172,4 +194,73 @@ def rank(first_hour: int, last_hour: int) -> tuple[dict[tuple[str, str], list[Li
             ))
     for rows in lists.values():
         rows.sort(key=lambda row: (-row.players_per_stream, -row.steam_players, row.steam_app_id))
-    return dict(lists), dict(window_readings)
+
+    language_hours = defaultdict(int)
+    for (app, language, window), hours in app_hours.items():
+        language_hours[language, window] += hours
+    main_windows = {
+        # A tie, or a language with no streams, goes to the window listed first, west to east.
+        language: max(EVENING_WINDOW_CODES, key=lambda code: (language_hours[language, code], -EVENING_WINDOW_CODES.index(code)))
+        for language in PAGE_LANGUAGES
+    }
+    return Ranking(lists=dict(lists), readings=dict(window_readings), main_windows=main_windows)
+
+
+@dataclass(frozen=True)
+class UnderStreamedList:
+    """One list as the page and the AI apps read it."""
+
+    language: str
+    window: str
+    indie_only: bool
+    # The games in it: all of them, or the indie ones.
+    total: int
+    # The games asked for, from the top: each with its place in the whole list, so an indie game
+    # keeps the number it has among all.
+    games: list[dict]
+    # When and over which 14 days the lists were counted; None before the first rebuild.
+    counted: dict | None
+
+    @property
+    def about(self) -> str | None:
+        """What the numbers are: "Counted over the 14 days to 20:00 UTC on 17 December 2026: Steam
+        players at about 19:00 UTC each day, and English streams live from 15:00 to 23:00 UTC."."""
+        if self.counted is None:
+            return None
+        to = datetime.fromisoformat(self.counted["to"])
+        window = next(one for one in EVENING_WINDOWS if one.code == self.window)
+        return (
+            f"Counted over the {DAYS} days to {to:%H:%M} UTC on {day_month_year(to)}: Steam players at about"
+            f" {(window.start_hour + 4) % 24:02d}:00 UTC each day, and {LANGUAGE_NAMES[self.language]} streams"
+            f" live from {window.start_hour:02d}:00 to {window.end_hour:02d}:00 UTC."
+        )
+
+
+def read_list(language: str | None, window: str | None, indie_only: bool = False, *, limit: int = LIST_SIZE,
+              offset: int = 0) -> UnderStreamedList:
+    """A list from the top, `limit` games from `offset`. A language the pages don't offer reads as
+    English, and a window that isn't one as the language's main window."""
+    counted = JsonCache.objects.filter(key=CACHE_KEY).values_list("content", flat=True).first()
+    if language not in PAGE_LANGUAGES:
+        language = DEFAULT_LANGUAGE
+    if window not in EVENING_WINDOW_CODES:
+        window = (counted or {}).get("main_windows", {}).get(language, EVENING_WINDOW_CODES[0])
+    rows = UnderStreamedGame.objects.filter(language=language, window=window)
+    if indie_only:
+        rows = rows.filter(indie=True)
+    games = [
+        {
+            "position": row.position,
+            "name": row.game.page.name or row.game.host_name,
+            "slug": row.game.page.slug,
+            "steam_players": row.steam_players,
+            "streams_per_hour": row.streams_per_hour,
+            "players_per_stream": row.players_per_stream,
+            "twitch_viewers": row.twitch_viewers,
+            "indie": row.indie,
+        }
+        for row in rows.select_related("game__page").order_by("position")[offset:offset + limit]
+    ]
+    return UnderStreamedList(
+        language=language, window=window, indie_only=indie_only, total=rows.count(), games=games, counted=counted,
+    )

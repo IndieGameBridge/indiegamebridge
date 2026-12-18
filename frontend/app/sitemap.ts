@@ -102,6 +102,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
             changeFrequency: "hourly" as const,
             priority: 0.7,
         })),
+        // Its lists are counted again every 6 hours, whatever its text does, so no <lastmod> either.
+        {
+            url: `${baseUrl}/games/under-streamed`,
+            changeFrequency: "daily",
+            priority: 0.7,
+        },
         // Each game's own page, the most streamed first, the quiet ones included: once made, a page
         // stays. Rebuilt every 6 hours, so no <lastmod> either.
         ...gameRows.map((page) => ({

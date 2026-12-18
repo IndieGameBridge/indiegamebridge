@@ -18,6 +18,7 @@ from apps.pages.cached_pages import (
     PrivacyPolicyPageBuilder,
     StreamerProfilePageBuilder,
     StreamersPageBuilder,
+    UnderStreamedPageBuilder,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ class Command(RecordedCommand):
         LoginPageBuilder,
         PrivacyPolicyPageBuilder,
         AiAppsPageBuilder,
+        UnderStreamedPageBuilder,
     ]
 
     def add_arguments(self, parser):

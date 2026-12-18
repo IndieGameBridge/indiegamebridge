@@ -13,6 +13,7 @@ from .page_footer import PageFooterBuilder
 from .privacy_policy import PrivacyPolicyPageBuilder
 from .streamer_profile import StreamerProfilePageBuilder
 from .streamers import StreamersPageBuilder
+from .under_streamed import UnderStreamedPageBuilder
 
 
 __all__ = [
@@ -31,4 +32,5 @@ __all__ = [
     "PrivacyPolicyPageBuilder",
     "StreamerProfilePageBuilder",
     "StreamersPageBuilder",
+    "UnderStreamedPageBuilder",
 ]
