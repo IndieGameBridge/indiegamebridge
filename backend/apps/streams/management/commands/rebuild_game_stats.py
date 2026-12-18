@@ -10,10 +10,13 @@ Streams of every status count, because approval comes hours after a stream ends:
 streams alone would leave the newest hours nearly empty. Joining to the games leaves out what
 isn't one. A streamer the search table doesn't know yet has no size, and counts only under
 any size.
+
+When it's done it runs rebuild_under_streamed_games, which reads these hours.
 """
 
 from datetime import datetime, timezone as dt_timezone
 
+from django.core.management import call_command
 from django.db import connection, transaction
 from django.utils import timezone
 
@@ -144,3 +147,6 @@ class Command(RecordedCommand):
             )
         self.count(rows=rows)
         self.stdout.write(f"Rebuilt the game stats: {rows:,} rows.")
+        # The under-streamed games read these hours, so they're ranked again now, as a run of
+        # their own: it shows on the Job runs pages as such.
+        call_command("rebuild_under_streamed_games", stdout=self.stdout)

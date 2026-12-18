@@ -1,3 +1,4 @@
+from django.contrib.postgres.indexes import BrinIndex
 from django.db import models
 
 from apps.streams.models.game import Game
@@ -45,6 +46,12 @@ class SteamReading(models.Model):
         constraints = [
             # Also what reads one game's readings in time order.
             models.UniqueConstraint(fields=["game", "taken_at"], name="unique_game_steam_reading"),
+        ]
+        indexes = [
+            # For rebuild_under_streamed_games, which reads every game's readings of the last 14 days.
+            # Rows are only ever added, in time order, so a BRIN index stays a few pages small while
+            # the table grows by about 20,000 rows a day.
+            BrinIndex(fields=["taken_at"], name="steamreading_taken_at_brin"),
         ]
 
     def __str__(self):

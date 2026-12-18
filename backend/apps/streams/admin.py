@@ -1,10 +1,40 @@
 from django.contrib import admin
 from django.template.defaultfilters import filesizeformat
 
-from apps.streams.models import ArchivedMonth, GamePage, JsonCache, Stream, StreamerProfileCache
+from apps.streams.models import ArchivedMonth, GamePage, JsonCache, Stream, StreamerProfileCache, UnderStreamedGame
 
 
 admin.site.register(Stream)
+
+
+@admin.register(UnderStreamedGame)
+class UnderStreamedGameAdmin(admin.ModelAdmin):
+    """View only: rebuild_under_streamed_games replaces every row every 6 hours. Filter by a language
+    and a window to read one list in its order."""
+
+    list_display = (
+        "position", "game_name", "language", "window", "steam_players", "streams_per_hour", "players_per_stream",
+        "twitch_viewers", "indie",
+    )
+    list_filter = ("window", "language", "indie")
+    search_fields = ("game__host_name", "game__page__name")
+    ordering = ("language", "window", "position")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Game", ordering="game__page__name")
+    def game_name(self, obj):
+        return obj.game.page.name or obj.game.host_name
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("game__page")
 
 
 @admin.register(GamePage)

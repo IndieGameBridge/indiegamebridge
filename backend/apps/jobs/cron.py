@@ -65,6 +65,11 @@ JOBS = (
     Job("rebuild_game_stats", timedelta(hours=6), (
         ("rows", "Game, language and size rows"),
     )),
+    # Run by rebuild_game_stats when it's done, from the hours it rebuilt.
+    Job("rebuild_under_streamed_games", timedelta(hours=6), (
+        ("games", "Under-streamed games"),
+        ("rows", "Game, language and window rows"),
+    )),
     # 2 hours after rebuild_game_stats, whose hours it reads.
     Job("rebuild_game_pages", timedelta(hours=6), (
         ("pages", "Game pages"),
