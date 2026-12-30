@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // OpenNext's build output, written by npm run preview and npm run deploy.
+    ".open-next/**",
   ]),
 ]);
 
